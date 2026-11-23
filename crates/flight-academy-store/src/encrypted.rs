@@ -8,10 +8,10 @@
 //! [`KeyProvider::active_dek_for`](crate::key_provider::KeyProvider::active_dek_for)
 //! for writes and
 //! [`KeyProvider::dek_at_version`](crate::key_provider::KeyProvider::dek_at_version)
-//! for reads once the envelope-format bump in C2b.2 lands.
+//! for reads.
 //!
 //! The sqlx integration that turns these into transparent column types
-//! lands in C2b alongside the first encrypted column.
+//! is added with the first encrypted column.
 
 use crate::aead::{CipherRegistry, Envelope};
 use crate::error::StoreResult;

@@ -1,6 +1,6 @@
-//! Error type for the store crate. Single enum per [feedback_error_style]
-//! — `derive_more::From` impls let call sites use `?` without scattered
-//! `map_err` calls.
+//! Error type for the store crate: a single enum, following the error
+//! pattern ADR-005 §C sets for the workspace. `derive_more::From` impls
+//! let call sites use `?` without scattered `map_err` calls.
 
 use derive_more::{Display, From};
 
@@ -79,8 +79,7 @@ pub enum StoreError {
     /// The current `KeyProvider` impl does not support the requested
     /// controller kind. At v0.1 the sqlx-backed `SqlxKeyProvider` in
     /// `flight-academy-db` supports `ControllerId::Tenant` only —
-    /// `user_dek_wrappings` ships when the `users` table lands in
-    /// Slice D auth.
+    /// `user_dek_wrappings` is added with the `users` table.
     #[display("controller kind unsupported by this KeyProvider impl: {reason}")]
     UnsupportedController { reason: &'static str },
 

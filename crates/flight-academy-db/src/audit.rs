@@ -1,4 +1,4 @@
-//! Tamper-evident audit-chain writer per ADR-004 §H + ADR-009 §C.
+//! Tamper-evident audit-chain writer per ADR-004 §D + ADR-009 §C.
 //!
 //! Each `audit_events` row stores
 //!
@@ -440,7 +440,7 @@ pub async fn verify_pool_role(conn: &mut sqlx::PgConnection) -> Result<()> {
 
 /// Re-derive the `payload_hash` for a row from its persisted constituent
 /// fields. Used by chain-integrity verifiers (tests today, the periodic
-/// audit verifier per ADR-004 §H later) to detect rows whose `payload` or
+/// audit verifier per ADR-004 §D later) to detect rows whose `payload` or
 /// `prev_hash` was tampered with after insert.
 ///
 /// Free function rather than `Db::` associated function — the operation

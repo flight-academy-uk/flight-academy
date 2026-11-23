@@ -16,7 +16,7 @@
 # param → std::fs sink, header → log sink. cargo-audit / cargo-deny
 # (dependency advisories), clippy (lints), and gitleaks (committed
 # secrets) all miss that class. The Rust query pack includes explicit
-# modeling for `sqlx`, `postgres`, `tokio-postgres`, and `rusqlite`.
+# modelling for `sqlx`, `postgres`, `tokio-postgres`, and `rusqlite`.
 #
 # All actions are pinned to a full commit SHA; the trailing comment
 # records the human-readable version. Dependabot keeps both the SHA
@@ -88,7 +88,7 @@ jobs:
         # `queries:` is omitted deliberately — CodeQL defaults to the
         # `code-scanning` suite (the 16 Default Rust queries) which
         # covers SQL injection (with sqlx/postgres/tokio-postgres
-        # modeling), path traversal, SSRF, regex injection, XSS,
+        # modelling), path traversal, SSRF, regex injection, XSS,
         # cleartext logging/storage/transmission, hard-coded crypto
         # secrets, weak crypto algorithms, insecure cookie, disabled TLS
         # cert check, uncontrolled allocation, access-of-invalid-pointer,

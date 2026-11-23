@@ -20,7 +20,7 @@
 //! - **Cross-controller isolation**: distinct tenants get distinct
 //!   wrappings and distinct DEKs.
 //! - **User-controller rejection**: at v0.1 `ControllerId::User` is
-//!   unsupported (the `users` table lands in Slice D); the error is
+//!   unsupported (the `users` table does not exist yet); the error is
 //!   structured so callers can branch on it.
 //! - **ADR-023 §A invariant — tenant erasure cascades**: `DELETE FROM
 //!   tenants WHERE id = $1` cascades to `tenant_dek_wrappings` and

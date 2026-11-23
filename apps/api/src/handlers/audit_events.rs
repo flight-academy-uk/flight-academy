@@ -21,8 +21,8 @@ pub struct AuditEventCount {
     pub count: i64,
 }
 
-/// Tenant-scoped audit-event count — the walking-skeleton round-trip that
-/// proves ABAC + RLS end to end. The slug resolves only to the caller's own
+/// Tenant-scoped audit-event count, the round trip that exercises ABAC and
+/// RLS end to end. The slug resolves only to the caller's own
 /// tenant (any other slug is `404`), the policy then checks the caller is a
 /// member, and `Db::begin_tenant` runs the count as `app_api` with
 /// `app.current_tenant` set, so RLS on `audit_events` filters the rows.

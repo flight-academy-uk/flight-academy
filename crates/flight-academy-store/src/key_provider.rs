@@ -15,8 +15,8 @@
 //! provides that secret directly — deleting the wrapped row destroys
 //! the only path back to the plaintext DEK. Derivation (HKDF from
 //! master + public salt) has no such secret to delete and so cannot
-//! satisfy the property; the C2a HKDF mechanism this module replaces
-//! had that defect.
+//! satisfy the property; the HKDF derivation this module replaced had
+//! that defect.
 //!
 //! ## Wrap format
 //!
@@ -41,8 +41,8 @@
 //! 90-day overlap window elapsed (ADR-013 §F precedent).
 //!
 //! The in-memory impl ([`InMemoryKeyProvider`]) backs unit tests. The
-//! sqlx-backed production impl reads `tenant_dek_wrappings` and
-//! `user_dek_wrappings` tables and ships in C2b.3.
+//! sqlx-backed production impl, `SqlxKeyProvider` in `flight-academy-db`,
+//! reads `tenant_dek_wrappings`.
 
 use crate::aead::{AeadCipher, AesGcmSiv256};
 use crate::error::{StoreError, StoreResult};

@@ -8,7 +8,7 @@
 //! `emit-spec` subcommand writes.
 //!
 //! Handler functions and their wire-shape response types live under
-//! [`handlers`], one module per resource.
+//! `handlers`, one module per resource.
 
 pub mod assets;
 mod deny;
@@ -88,7 +88,7 @@ struct Built {
 
 fn build(config: &AppConfig, with_dev_auth: bool) -> Built {
     // Tenant-scoped product-API routes. Production-mode wraps them in
-    // dev_auth (the walking-skeleton subject extractor); test-mode omits
+    // dev_auth (the development subject extractor); test-mode omits
     // it so integration tests inject a `Subject` directly into request
     // extensions and exercise the policy + RLS path without env-var
     // dependence.
