@@ -158,21 +158,18 @@ pub fn tenant_admin_subject(tenant_id: TenantId) -> Subject {
     }
 }
 
-/// Seed N tenant-chain audit events with synthetic payloads. Inserted as
-/// the superuser (the test connection's session role), so RLS is
-/// bypassed for the seed itself — that is intentional. The point is to
-/// give later tenant-scoped reads something to filter against.
+/// Seed N tenant-chain audit events with synthetic payloads, appended
+/// through the real chain writer so the rows link, carry `seq`, and keep
+/// the chain head in step. The point is to give later tenant-scoped reads
+/// something to filter against.
 pub async fn seed_tenant_audit_events(db: &Db, tenant_id: TenantId, count: usize) {
     for i in 0..count {
-        sqlx::query(
-            "INSERT INTO audit_events
-                (actor_class, chain_kind, chain_id, payload, payload_hash)
-             VALUES ('system', 'tenant', $1, $2, $3)",
+        db.write_tenant_audit_event(
+            "system",
+            None,
+            tenant_id,
+            serde_json::json!({ "seed_index": i }),
         )
-        .bind(tenant_id)
-        .bind(serde_json::json!({ "seed_index": i }))
-        .bind(vec![i as u8])
-        .execute(db.pool())
         .await
         .expect("seed audit event");
     }

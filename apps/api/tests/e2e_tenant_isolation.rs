@@ -486,7 +486,7 @@ async fn chain_payloads(db: &flight_academy_db::Db, tenant: TenantId) -> Vec<ser
     sqlx::query_scalar(
         "SELECT payload FROM audit_events
           WHERE chain_kind = 'tenant' AND chain_id = $1
-          ORDER BY occurred_at, id",
+          ORDER BY seq",
     )
     .bind(tenant)
     .fetch_all(db.pool())

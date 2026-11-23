@@ -109,8 +109,10 @@ CREATE TABLE public.audit_events (
     prev_hash bytea,
     payload jsonb NOT NULL,
     payload_hash bytea NOT NULL,
+    seq bigint NOT NULL,
     CONSTRAINT audit_events_actor_class_check CHECK ((actor_class = ANY (ARRAY['member'::text, 'staff'::text, 'system'::text]))),
-    CONSTRAINT audit_events_chain_kind_check CHECK ((chain_kind = ANY (ARRAY['tenant'::text, 'user'::text, 'platform'::text])))
+    CONSTRAINT audit_events_chain_kind_check CHECK ((chain_kind = ANY (ARRAY['tenant'::text, 'user'::text, 'platform'::text]))),
+    CONSTRAINT audit_events_seq_positive CHECK ((seq >= 1))
 )
 PARTITION BY RANGE (occurred_at);
 
@@ -130,8 +132,10 @@ CREATE TABLE public.audit_events_2026_06 (
     prev_hash bytea,
     payload jsonb CONSTRAINT audit_events_payload_not_null NOT NULL,
     payload_hash bytea CONSTRAINT audit_events_payload_hash_not_null NOT NULL,
+    seq bigint CONSTRAINT audit_events_seq_not_null NOT NULL,
     CONSTRAINT audit_events_actor_class_check CHECK ((actor_class = ANY (ARRAY['member'::text, 'staff'::text, 'system'::text]))),
-    CONSTRAINT audit_events_chain_kind_check CHECK ((chain_kind = ANY (ARRAY['tenant'::text, 'user'::text, 'platform'::text])))
+    CONSTRAINT audit_events_chain_kind_check CHECK ((chain_kind = ANY (ARRAY['tenant'::text, 'user'::text, 'platform'::text]))),
+    CONSTRAINT audit_events_seq_positive CHECK ((seq >= 1))
 );
 
 
@@ -150,8 +154,10 @@ CREATE TABLE public.audit_events_2026_07 (
     prev_hash bytea,
     payload jsonb CONSTRAINT audit_events_payload_not_null NOT NULL,
     payload_hash bytea CONSTRAINT audit_events_payload_hash_not_null NOT NULL,
+    seq bigint CONSTRAINT audit_events_seq_not_null NOT NULL,
     CONSTRAINT audit_events_actor_class_check CHECK ((actor_class = ANY (ARRAY['member'::text, 'staff'::text, 'system'::text]))),
-    CONSTRAINT audit_events_chain_kind_check CHECK ((chain_kind = ANY (ARRAY['tenant'::text, 'user'::text, 'platform'::text])))
+    CONSTRAINT audit_events_chain_kind_check CHECK ((chain_kind = ANY (ARRAY['tenant'::text, 'user'::text, 'platform'::text]))),
+    CONSTRAINT audit_events_seq_positive CHECK ((seq >= 1))
 );
 
 
@@ -170,8 +176,10 @@ CREATE TABLE public.audit_events_2026_08 (
     prev_hash bytea,
     payload jsonb CONSTRAINT audit_events_payload_not_null NOT NULL,
     payload_hash bytea CONSTRAINT audit_events_payload_hash_not_null NOT NULL,
+    seq bigint CONSTRAINT audit_events_seq_not_null NOT NULL,
     CONSTRAINT audit_events_actor_class_check CHECK ((actor_class = ANY (ARRAY['member'::text, 'staff'::text, 'system'::text]))),
-    CONSTRAINT audit_events_chain_kind_check CHECK ((chain_kind = ANY (ARRAY['tenant'::text, 'user'::text, 'platform'::text])))
+    CONSTRAINT audit_events_chain_kind_check CHECK ((chain_kind = ANY (ARRAY['tenant'::text, 'user'::text, 'platform'::text]))),
+    CONSTRAINT audit_events_seq_positive CHECK ((seq >= 1))
 );
 
 
@@ -190,8 +198,10 @@ CREATE TABLE public.audit_events_2026_09 (
     prev_hash bytea,
     payload jsonb CONSTRAINT audit_events_payload_not_null NOT NULL,
     payload_hash bytea CONSTRAINT audit_events_payload_hash_not_null NOT NULL,
+    seq bigint CONSTRAINT audit_events_seq_not_null NOT NULL,
     CONSTRAINT audit_events_actor_class_check CHECK ((actor_class = ANY (ARRAY['member'::text, 'staff'::text, 'system'::text]))),
-    CONSTRAINT audit_events_chain_kind_check CHECK ((chain_kind = ANY (ARRAY['tenant'::text, 'user'::text, 'platform'::text])))
+    CONSTRAINT audit_events_chain_kind_check CHECK ((chain_kind = ANY (ARRAY['tenant'::text, 'user'::text, 'platform'::text]))),
+    CONSTRAINT audit_events_seq_positive CHECK ((seq >= 1))
 );
 
 
@@ -210,8 +220,10 @@ CREATE TABLE public.audit_events_2026_10 (
     prev_hash bytea,
     payload jsonb CONSTRAINT audit_events_payload_not_null NOT NULL,
     payload_hash bytea CONSTRAINT audit_events_payload_hash_not_null NOT NULL,
+    seq bigint CONSTRAINT audit_events_seq_not_null NOT NULL,
     CONSTRAINT audit_events_actor_class_check CHECK ((actor_class = ANY (ARRAY['member'::text, 'staff'::text, 'system'::text]))),
-    CONSTRAINT audit_events_chain_kind_check CHECK ((chain_kind = ANY (ARRAY['tenant'::text, 'user'::text, 'platform'::text])))
+    CONSTRAINT audit_events_chain_kind_check CHECK ((chain_kind = ANY (ARRAY['tenant'::text, 'user'::text, 'platform'::text]))),
+    CONSTRAINT audit_events_seq_positive CHECK ((seq >= 1))
 );
 
 
@@ -230,8 +242,10 @@ CREATE TABLE public.audit_events_2026_11 (
     prev_hash bytea,
     payload jsonb CONSTRAINT audit_events_payload_not_null NOT NULL,
     payload_hash bytea CONSTRAINT audit_events_payload_hash_not_null NOT NULL,
+    seq bigint CONSTRAINT audit_events_seq_not_null NOT NULL,
     CONSTRAINT audit_events_actor_class_check CHECK ((actor_class = ANY (ARRAY['member'::text, 'staff'::text, 'system'::text]))),
-    CONSTRAINT audit_events_chain_kind_check CHECK ((chain_kind = ANY (ARRAY['tenant'::text, 'user'::text, 'platform'::text])))
+    CONSTRAINT audit_events_chain_kind_check CHECK ((chain_kind = ANY (ARRAY['tenant'::text, 'user'::text, 'platform'::text]))),
+    CONSTRAINT audit_events_seq_positive CHECK ((seq >= 1))
 );
 
 
@@ -250,8 +264,10 @@ CREATE TABLE public.audit_events_2026_12 (
     prev_hash bytea,
     payload jsonb CONSTRAINT audit_events_payload_not_null NOT NULL,
     payload_hash bytea CONSTRAINT audit_events_payload_hash_not_null NOT NULL,
+    seq bigint CONSTRAINT audit_events_seq_not_null NOT NULL,
     CONSTRAINT audit_events_actor_class_check CHECK ((actor_class = ANY (ARRAY['member'::text, 'staff'::text, 'system'::text]))),
-    CONSTRAINT audit_events_chain_kind_check CHECK ((chain_kind = ANY (ARRAY['tenant'::text, 'user'::text, 'platform'::text])))
+    CONSTRAINT audit_events_chain_kind_check CHECK ((chain_kind = ANY (ARRAY['tenant'::text, 'user'::text, 'platform'::text]))),
+    CONSTRAINT audit_events_seq_positive CHECK ((seq >= 1))
 );
 
 
@@ -270,8 +286,10 @@ CREATE TABLE public.audit_events_2027_01 (
     prev_hash bytea,
     payload jsonb CONSTRAINT audit_events_payload_not_null NOT NULL,
     payload_hash bytea CONSTRAINT audit_events_payload_hash_not_null NOT NULL,
+    seq bigint CONSTRAINT audit_events_seq_not_null NOT NULL,
     CONSTRAINT audit_events_actor_class_check CHECK ((actor_class = ANY (ARRAY['member'::text, 'staff'::text, 'system'::text]))),
-    CONSTRAINT audit_events_chain_kind_check CHECK ((chain_kind = ANY (ARRAY['tenant'::text, 'user'::text, 'platform'::text])))
+    CONSTRAINT audit_events_chain_kind_check CHECK ((chain_kind = ANY (ARRAY['tenant'::text, 'user'::text, 'platform'::text]))),
+    CONSTRAINT audit_events_seq_positive CHECK ((seq >= 1))
 );
 
 
@@ -290,8 +308,10 @@ CREATE TABLE public.audit_events_2027_02 (
     prev_hash bytea,
     payload jsonb CONSTRAINT audit_events_payload_not_null NOT NULL,
     payload_hash bytea CONSTRAINT audit_events_payload_hash_not_null NOT NULL,
+    seq bigint CONSTRAINT audit_events_seq_not_null NOT NULL,
     CONSTRAINT audit_events_actor_class_check CHECK ((actor_class = ANY (ARRAY['member'::text, 'staff'::text, 'system'::text]))),
-    CONSTRAINT audit_events_chain_kind_check CHECK ((chain_kind = ANY (ARRAY['tenant'::text, 'user'::text, 'platform'::text])))
+    CONSTRAINT audit_events_chain_kind_check CHECK ((chain_kind = ANY (ARRAY['tenant'::text, 'user'::text, 'platform'::text]))),
+    CONSTRAINT audit_events_seq_positive CHECK ((seq >= 1))
 );
 
 
@@ -310,8 +330,10 @@ CREATE TABLE public.audit_events_2027_03 (
     prev_hash bytea,
     payload jsonb CONSTRAINT audit_events_payload_not_null NOT NULL,
     payload_hash bytea CONSTRAINT audit_events_payload_hash_not_null NOT NULL,
+    seq bigint CONSTRAINT audit_events_seq_not_null NOT NULL,
     CONSTRAINT audit_events_actor_class_check CHECK ((actor_class = ANY (ARRAY['member'::text, 'staff'::text, 'system'::text]))),
-    CONSTRAINT audit_events_chain_kind_check CHECK ((chain_kind = ANY (ARRAY['tenant'::text, 'user'::text, 'platform'::text])))
+    CONSTRAINT audit_events_chain_kind_check CHECK ((chain_kind = ANY (ARRAY['tenant'::text, 'user'::text, 'platform'::text]))),
+    CONSTRAINT audit_events_seq_positive CHECK ((seq >= 1))
 );
 
 
@@ -330,8 +352,10 @@ CREATE TABLE public.audit_events_2027_04 (
     prev_hash bytea,
     payload jsonb CONSTRAINT audit_events_payload_not_null NOT NULL,
     payload_hash bytea CONSTRAINT audit_events_payload_hash_not_null NOT NULL,
+    seq bigint CONSTRAINT audit_events_seq_not_null NOT NULL,
     CONSTRAINT audit_events_actor_class_check CHECK ((actor_class = ANY (ARRAY['member'::text, 'staff'::text, 'system'::text]))),
-    CONSTRAINT audit_events_chain_kind_check CHECK ((chain_kind = ANY (ARRAY['tenant'::text, 'user'::text, 'platform'::text])))
+    CONSTRAINT audit_events_chain_kind_check CHECK ((chain_kind = ANY (ARRAY['tenant'::text, 'user'::text, 'platform'::text]))),
+    CONSTRAINT audit_events_seq_positive CHECK ((seq >= 1))
 );
 
 
@@ -350,8 +374,10 @@ CREATE TABLE public.audit_events_2027_05 (
     prev_hash bytea,
     payload jsonb CONSTRAINT audit_events_payload_not_null NOT NULL,
     payload_hash bytea CONSTRAINT audit_events_payload_hash_not_null NOT NULL,
+    seq bigint CONSTRAINT audit_events_seq_not_null NOT NULL,
     CONSTRAINT audit_events_actor_class_check CHECK ((actor_class = ANY (ARRAY['member'::text, 'staff'::text, 'system'::text]))),
-    CONSTRAINT audit_events_chain_kind_check CHECK ((chain_kind = ANY (ARRAY['tenant'::text, 'user'::text, 'platform'::text])))
+    CONSTRAINT audit_events_chain_kind_check CHECK ((chain_kind = ANY (ARRAY['tenant'::text, 'user'::text, 'platform'::text]))),
+    CONSTRAINT audit_events_seq_positive CHECK ((seq >= 1))
 );
 
 
@@ -370,8 +396,10 @@ CREATE TABLE public.audit_events_2027_06 (
     prev_hash bytea,
     payload jsonb CONSTRAINT audit_events_payload_not_null NOT NULL,
     payload_hash bytea CONSTRAINT audit_events_payload_hash_not_null NOT NULL,
+    seq bigint CONSTRAINT audit_events_seq_not_null NOT NULL,
     CONSTRAINT audit_events_actor_class_check CHECK ((actor_class = ANY (ARRAY['member'::text, 'staff'::text, 'system'::text]))),
-    CONSTRAINT audit_events_chain_kind_check CHECK ((chain_kind = ANY (ARRAY['tenant'::text, 'user'::text, 'platform'::text])))
+    CONSTRAINT audit_events_chain_kind_check CHECK ((chain_kind = ANY (ARRAY['tenant'::text, 'user'::text, 'platform'::text]))),
+    CONSTRAINT audit_events_seq_positive CHECK ((seq >= 1))
 );
 
 
@@ -390,8 +418,10 @@ CREATE TABLE public.audit_events_2027_07 (
     prev_hash bytea,
     payload jsonb CONSTRAINT audit_events_payload_not_null NOT NULL,
     payload_hash bytea CONSTRAINT audit_events_payload_hash_not_null NOT NULL,
+    seq bigint CONSTRAINT audit_events_seq_not_null NOT NULL,
     CONSTRAINT audit_events_actor_class_check CHECK ((actor_class = ANY (ARRAY['member'::text, 'staff'::text, 'system'::text]))),
-    CONSTRAINT audit_events_chain_kind_check CHECK ((chain_kind = ANY (ARRAY['tenant'::text, 'user'::text, 'platform'::text])))
+    CONSTRAINT audit_events_chain_kind_check CHECK ((chain_kind = ANY (ARRAY['tenant'::text, 'user'::text, 'platform'::text]))),
+    CONSTRAINT audit_events_seq_positive CHECK ((seq >= 1))
 );
 
 
@@ -410,8 +440,10 @@ CREATE TABLE public.audit_events_2027_08 (
     prev_hash bytea,
     payload jsonb CONSTRAINT audit_events_payload_not_null NOT NULL,
     payload_hash bytea CONSTRAINT audit_events_payload_hash_not_null NOT NULL,
+    seq bigint CONSTRAINT audit_events_seq_not_null NOT NULL,
     CONSTRAINT audit_events_actor_class_check CHECK ((actor_class = ANY (ARRAY['member'::text, 'staff'::text, 'system'::text]))),
-    CONSTRAINT audit_events_chain_kind_check CHECK ((chain_kind = ANY (ARRAY['tenant'::text, 'user'::text, 'platform'::text])))
+    CONSTRAINT audit_events_chain_kind_check CHECK ((chain_kind = ANY (ARRAY['tenant'::text, 'user'::text, 'platform'::text]))),
+    CONSTRAINT audit_events_seq_positive CHECK ((seq >= 1))
 );
 
 
@@ -430,8 +462,10 @@ CREATE TABLE public.audit_events_2027_09 (
     prev_hash bytea,
     payload jsonb CONSTRAINT audit_events_payload_not_null NOT NULL,
     payload_hash bytea CONSTRAINT audit_events_payload_hash_not_null NOT NULL,
+    seq bigint CONSTRAINT audit_events_seq_not_null NOT NULL,
     CONSTRAINT audit_events_actor_class_check CHECK ((actor_class = ANY (ARRAY['member'::text, 'staff'::text, 'system'::text]))),
-    CONSTRAINT audit_events_chain_kind_check CHECK ((chain_kind = ANY (ARRAY['tenant'::text, 'user'::text, 'platform'::text])))
+    CONSTRAINT audit_events_chain_kind_check CHECK ((chain_kind = ANY (ARRAY['tenant'::text, 'user'::text, 'platform'::text]))),
+    CONSTRAINT audit_events_seq_positive CHECK ((seq >= 1))
 );
 
 
@@ -450,8 +484,10 @@ CREATE TABLE public.audit_events_2027_10 (
     prev_hash bytea,
     payload jsonb CONSTRAINT audit_events_payload_not_null NOT NULL,
     payload_hash bytea CONSTRAINT audit_events_payload_hash_not_null NOT NULL,
+    seq bigint CONSTRAINT audit_events_seq_not_null NOT NULL,
     CONSTRAINT audit_events_actor_class_check CHECK ((actor_class = ANY (ARRAY['member'::text, 'staff'::text, 'system'::text]))),
-    CONSTRAINT audit_events_chain_kind_check CHECK ((chain_kind = ANY (ARRAY['tenant'::text, 'user'::text, 'platform'::text])))
+    CONSTRAINT audit_events_chain_kind_check CHECK ((chain_kind = ANY (ARRAY['tenant'::text, 'user'::text, 'platform'::text]))),
+    CONSTRAINT audit_events_seq_positive CHECK ((seq >= 1))
 );
 
 
@@ -470,8 +506,10 @@ CREATE TABLE public.audit_events_2027_11 (
     prev_hash bytea,
     payload jsonb CONSTRAINT audit_events_payload_not_null NOT NULL,
     payload_hash bytea CONSTRAINT audit_events_payload_hash_not_null NOT NULL,
+    seq bigint CONSTRAINT audit_events_seq_not_null NOT NULL,
     CONSTRAINT audit_events_actor_class_check CHECK ((actor_class = ANY (ARRAY['member'::text, 'staff'::text, 'system'::text]))),
-    CONSTRAINT audit_events_chain_kind_check CHECK ((chain_kind = ANY (ARRAY['tenant'::text, 'user'::text, 'platform'::text])))
+    CONSTRAINT audit_events_chain_kind_check CHECK ((chain_kind = ANY (ARRAY['tenant'::text, 'user'::text, 'platform'::text]))),
+    CONSTRAINT audit_events_seq_positive CHECK ((seq >= 1))
 );
 
 
@@ -490,8 +528,10 @@ CREATE TABLE public.audit_events_2027_12 (
     prev_hash bytea,
     payload jsonb CONSTRAINT audit_events_payload_not_null NOT NULL,
     payload_hash bytea CONSTRAINT audit_events_payload_hash_not_null NOT NULL,
+    seq bigint CONSTRAINT audit_events_seq_not_null NOT NULL,
     CONSTRAINT audit_events_actor_class_check CHECK ((actor_class = ANY (ARRAY['member'::text, 'staff'::text, 'system'::text]))),
-    CONSTRAINT audit_events_chain_kind_check CHECK ((chain_kind = ANY (ARRAY['tenant'::text, 'user'::text, 'platform'::text])))
+    CONSTRAINT audit_events_chain_kind_check CHECK ((chain_kind = ANY (ARRAY['tenant'::text, 'user'::text, 'platform'::text]))),
+    CONSTRAINT audit_events_seq_positive CHECK ((seq >= 1))
 );
 
 
@@ -866,143 +906,143 @@ ALTER TABLE ONLY public.tenants
 
 
 --
--- Name: audit_events_chain_idx; Type: INDEX; Schema: public; Owner: -
+-- Name: audit_events_chain_seq_idx; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX audit_events_chain_idx ON ONLY public.audit_events USING btree (chain_kind, chain_id, occurred_at);
-
-
---
--- Name: audit_events_2026_06_chain_kind_chain_id_occurred_at_idx; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX audit_events_2026_06_chain_kind_chain_id_occurred_at_idx ON public.audit_events_2026_06 USING btree (chain_kind, chain_id, occurred_at);
+CREATE INDEX audit_events_chain_seq_idx ON ONLY public.audit_events USING btree (chain_kind, chain_id, seq);
 
 
 --
--- Name: audit_events_2026_07_chain_kind_chain_id_occurred_at_idx; Type: INDEX; Schema: public; Owner: -
+-- Name: audit_events_2026_06_chain_kind_chain_id_seq_idx; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX audit_events_2026_07_chain_kind_chain_id_occurred_at_idx ON public.audit_events_2026_07 USING btree (chain_kind, chain_id, occurred_at);
-
-
---
--- Name: audit_events_2026_08_chain_kind_chain_id_occurred_at_idx; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX audit_events_2026_08_chain_kind_chain_id_occurred_at_idx ON public.audit_events_2026_08 USING btree (chain_kind, chain_id, occurred_at);
+CREATE INDEX audit_events_2026_06_chain_kind_chain_id_seq_idx ON public.audit_events_2026_06 USING btree (chain_kind, chain_id, seq);
 
 
 --
--- Name: audit_events_2026_09_chain_kind_chain_id_occurred_at_idx; Type: INDEX; Schema: public; Owner: -
+-- Name: audit_events_2026_07_chain_kind_chain_id_seq_idx; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX audit_events_2026_09_chain_kind_chain_id_occurred_at_idx ON public.audit_events_2026_09 USING btree (chain_kind, chain_id, occurred_at);
-
-
---
--- Name: audit_events_2026_10_chain_kind_chain_id_occurred_at_idx; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX audit_events_2026_10_chain_kind_chain_id_occurred_at_idx ON public.audit_events_2026_10 USING btree (chain_kind, chain_id, occurred_at);
+CREATE INDEX audit_events_2026_07_chain_kind_chain_id_seq_idx ON public.audit_events_2026_07 USING btree (chain_kind, chain_id, seq);
 
 
 --
--- Name: audit_events_2026_11_chain_kind_chain_id_occurred_at_idx; Type: INDEX; Schema: public; Owner: -
+-- Name: audit_events_2026_08_chain_kind_chain_id_seq_idx; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX audit_events_2026_11_chain_kind_chain_id_occurred_at_idx ON public.audit_events_2026_11 USING btree (chain_kind, chain_id, occurred_at);
-
-
---
--- Name: audit_events_2026_12_chain_kind_chain_id_occurred_at_idx; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX audit_events_2026_12_chain_kind_chain_id_occurred_at_idx ON public.audit_events_2026_12 USING btree (chain_kind, chain_id, occurred_at);
+CREATE INDEX audit_events_2026_08_chain_kind_chain_id_seq_idx ON public.audit_events_2026_08 USING btree (chain_kind, chain_id, seq);
 
 
 --
--- Name: audit_events_2027_01_chain_kind_chain_id_occurred_at_idx; Type: INDEX; Schema: public; Owner: -
+-- Name: audit_events_2026_09_chain_kind_chain_id_seq_idx; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX audit_events_2027_01_chain_kind_chain_id_occurred_at_idx ON public.audit_events_2027_01 USING btree (chain_kind, chain_id, occurred_at);
-
-
---
--- Name: audit_events_2027_02_chain_kind_chain_id_occurred_at_idx; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX audit_events_2027_02_chain_kind_chain_id_occurred_at_idx ON public.audit_events_2027_02 USING btree (chain_kind, chain_id, occurred_at);
+CREATE INDEX audit_events_2026_09_chain_kind_chain_id_seq_idx ON public.audit_events_2026_09 USING btree (chain_kind, chain_id, seq);
 
 
 --
--- Name: audit_events_2027_03_chain_kind_chain_id_occurred_at_idx; Type: INDEX; Schema: public; Owner: -
+-- Name: audit_events_2026_10_chain_kind_chain_id_seq_idx; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX audit_events_2027_03_chain_kind_chain_id_occurred_at_idx ON public.audit_events_2027_03 USING btree (chain_kind, chain_id, occurred_at);
-
-
---
--- Name: audit_events_2027_04_chain_kind_chain_id_occurred_at_idx; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX audit_events_2027_04_chain_kind_chain_id_occurred_at_idx ON public.audit_events_2027_04 USING btree (chain_kind, chain_id, occurred_at);
+CREATE INDEX audit_events_2026_10_chain_kind_chain_id_seq_idx ON public.audit_events_2026_10 USING btree (chain_kind, chain_id, seq);
 
 
 --
--- Name: audit_events_2027_05_chain_kind_chain_id_occurred_at_idx; Type: INDEX; Schema: public; Owner: -
+-- Name: audit_events_2026_11_chain_kind_chain_id_seq_idx; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX audit_events_2027_05_chain_kind_chain_id_occurred_at_idx ON public.audit_events_2027_05 USING btree (chain_kind, chain_id, occurred_at);
-
-
---
--- Name: audit_events_2027_06_chain_kind_chain_id_occurred_at_idx; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX audit_events_2027_06_chain_kind_chain_id_occurred_at_idx ON public.audit_events_2027_06 USING btree (chain_kind, chain_id, occurred_at);
+CREATE INDEX audit_events_2026_11_chain_kind_chain_id_seq_idx ON public.audit_events_2026_11 USING btree (chain_kind, chain_id, seq);
 
 
 --
--- Name: audit_events_2027_07_chain_kind_chain_id_occurred_at_idx; Type: INDEX; Schema: public; Owner: -
+-- Name: audit_events_2026_12_chain_kind_chain_id_seq_idx; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX audit_events_2027_07_chain_kind_chain_id_occurred_at_idx ON public.audit_events_2027_07 USING btree (chain_kind, chain_id, occurred_at);
-
-
---
--- Name: audit_events_2027_08_chain_kind_chain_id_occurred_at_idx; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX audit_events_2027_08_chain_kind_chain_id_occurred_at_idx ON public.audit_events_2027_08 USING btree (chain_kind, chain_id, occurred_at);
+CREATE INDEX audit_events_2026_12_chain_kind_chain_id_seq_idx ON public.audit_events_2026_12 USING btree (chain_kind, chain_id, seq);
 
 
 --
--- Name: audit_events_2027_09_chain_kind_chain_id_occurred_at_idx; Type: INDEX; Schema: public; Owner: -
+-- Name: audit_events_2027_01_chain_kind_chain_id_seq_idx; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX audit_events_2027_09_chain_kind_chain_id_occurred_at_idx ON public.audit_events_2027_09 USING btree (chain_kind, chain_id, occurred_at);
-
-
---
--- Name: audit_events_2027_10_chain_kind_chain_id_occurred_at_idx; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX audit_events_2027_10_chain_kind_chain_id_occurred_at_idx ON public.audit_events_2027_10 USING btree (chain_kind, chain_id, occurred_at);
+CREATE INDEX audit_events_2027_01_chain_kind_chain_id_seq_idx ON public.audit_events_2027_01 USING btree (chain_kind, chain_id, seq);
 
 
 --
--- Name: audit_events_2027_11_chain_kind_chain_id_occurred_at_idx; Type: INDEX; Schema: public; Owner: -
+-- Name: audit_events_2027_02_chain_kind_chain_id_seq_idx; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX audit_events_2027_11_chain_kind_chain_id_occurred_at_idx ON public.audit_events_2027_11 USING btree (chain_kind, chain_id, occurred_at);
+CREATE INDEX audit_events_2027_02_chain_kind_chain_id_seq_idx ON public.audit_events_2027_02 USING btree (chain_kind, chain_id, seq);
 
 
 --
--- Name: audit_events_2027_12_chain_kind_chain_id_occurred_at_idx; Type: INDEX; Schema: public; Owner: -
+-- Name: audit_events_2027_03_chain_kind_chain_id_seq_idx; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX audit_events_2027_12_chain_kind_chain_id_occurred_at_idx ON public.audit_events_2027_12 USING btree (chain_kind, chain_id, occurred_at);
+CREATE INDEX audit_events_2027_03_chain_kind_chain_id_seq_idx ON public.audit_events_2027_03 USING btree (chain_kind, chain_id, seq);
+
+
+--
+-- Name: audit_events_2027_04_chain_kind_chain_id_seq_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX audit_events_2027_04_chain_kind_chain_id_seq_idx ON public.audit_events_2027_04 USING btree (chain_kind, chain_id, seq);
+
+
+--
+-- Name: audit_events_2027_05_chain_kind_chain_id_seq_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX audit_events_2027_05_chain_kind_chain_id_seq_idx ON public.audit_events_2027_05 USING btree (chain_kind, chain_id, seq);
+
+
+--
+-- Name: audit_events_2027_06_chain_kind_chain_id_seq_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX audit_events_2027_06_chain_kind_chain_id_seq_idx ON public.audit_events_2027_06 USING btree (chain_kind, chain_id, seq);
+
+
+--
+-- Name: audit_events_2027_07_chain_kind_chain_id_seq_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX audit_events_2027_07_chain_kind_chain_id_seq_idx ON public.audit_events_2027_07 USING btree (chain_kind, chain_id, seq);
+
+
+--
+-- Name: audit_events_2027_08_chain_kind_chain_id_seq_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX audit_events_2027_08_chain_kind_chain_id_seq_idx ON public.audit_events_2027_08 USING btree (chain_kind, chain_id, seq);
+
+
+--
+-- Name: audit_events_2027_09_chain_kind_chain_id_seq_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX audit_events_2027_09_chain_kind_chain_id_seq_idx ON public.audit_events_2027_09 USING btree (chain_kind, chain_id, seq);
+
+
+--
+-- Name: audit_events_2027_10_chain_kind_chain_id_seq_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX audit_events_2027_10_chain_kind_chain_id_seq_idx ON public.audit_events_2027_10 USING btree (chain_kind, chain_id, seq);
+
+
+--
+-- Name: audit_events_2027_11_chain_kind_chain_id_seq_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX audit_events_2027_11_chain_kind_chain_id_seq_idx ON public.audit_events_2027_11 USING btree (chain_kind, chain_id, seq);
+
+
+--
+-- Name: audit_events_2027_12_chain_kind_chain_id_seq_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX audit_events_2027_12_chain_kind_chain_id_seq_idx ON public.audit_events_2027_12 USING btree (chain_kind, chain_id, seq);
 
 
 --
@@ -1027,10 +1067,10 @@ CREATE INDEX tenants_updated_at_id_idx ON public.tenants USING btree (updated_at
 
 
 --
--- Name: audit_events_2026_06_chain_kind_chain_id_occurred_at_idx; Type: INDEX ATTACH; Schema: public; Owner: -
+-- Name: audit_events_2026_06_chain_kind_chain_id_seq_idx; Type: INDEX ATTACH; Schema: public; Owner: -
 --
 
-ALTER INDEX public.audit_events_chain_idx ATTACH PARTITION public.audit_events_2026_06_chain_kind_chain_id_occurred_at_idx;
+ALTER INDEX public.audit_events_chain_seq_idx ATTACH PARTITION public.audit_events_2026_06_chain_kind_chain_id_seq_idx;
 
 
 --
@@ -1041,10 +1081,10 @@ ALTER INDEX public.audit_events_pkey ATTACH PARTITION public.audit_events_2026_0
 
 
 --
--- Name: audit_events_2026_07_chain_kind_chain_id_occurred_at_idx; Type: INDEX ATTACH; Schema: public; Owner: -
+-- Name: audit_events_2026_07_chain_kind_chain_id_seq_idx; Type: INDEX ATTACH; Schema: public; Owner: -
 --
 
-ALTER INDEX public.audit_events_chain_idx ATTACH PARTITION public.audit_events_2026_07_chain_kind_chain_id_occurred_at_idx;
+ALTER INDEX public.audit_events_chain_seq_idx ATTACH PARTITION public.audit_events_2026_07_chain_kind_chain_id_seq_idx;
 
 
 --
@@ -1055,10 +1095,10 @@ ALTER INDEX public.audit_events_pkey ATTACH PARTITION public.audit_events_2026_0
 
 
 --
--- Name: audit_events_2026_08_chain_kind_chain_id_occurred_at_idx; Type: INDEX ATTACH; Schema: public; Owner: -
+-- Name: audit_events_2026_08_chain_kind_chain_id_seq_idx; Type: INDEX ATTACH; Schema: public; Owner: -
 --
 
-ALTER INDEX public.audit_events_chain_idx ATTACH PARTITION public.audit_events_2026_08_chain_kind_chain_id_occurred_at_idx;
+ALTER INDEX public.audit_events_chain_seq_idx ATTACH PARTITION public.audit_events_2026_08_chain_kind_chain_id_seq_idx;
 
 
 --
@@ -1069,10 +1109,10 @@ ALTER INDEX public.audit_events_pkey ATTACH PARTITION public.audit_events_2026_0
 
 
 --
--- Name: audit_events_2026_09_chain_kind_chain_id_occurred_at_idx; Type: INDEX ATTACH; Schema: public; Owner: -
+-- Name: audit_events_2026_09_chain_kind_chain_id_seq_idx; Type: INDEX ATTACH; Schema: public; Owner: -
 --
 
-ALTER INDEX public.audit_events_chain_idx ATTACH PARTITION public.audit_events_2026_09_chain_kind_chain_id_occurred_at_idx;
+ALTER INDEX public.audit_events_chain_seq_idx ATTACH PARTITION public.audit_events_2026_09_chain_kind_chain_id_seq_idx;
 
 
 --
@@ -1083,10 +1123,10 @@ ALTER INDEX public.audit_events_pkey ATTACH PARTITION public.audit_events_2026_0
 
 
 --
--- Name: audit_events_2026_10_chain_kind_chain_id_occurred_at_idx; Type: INDEX ATTACH; Schema: public; Owner: -
+-- Name: audit_events_2026_10_chain_kind_chain_id_seq_idx; Type: INDEX ATTACH; Schema: public; Owner: -
 --
 
-ALTER INDEX public.audit_events_chain_idx ATTACH PARTITION public.audit_events_2026_10_chain_kind_chain_id_occurred_at_idx;
+ALTER INDEX public.audit_events_chain_seq_idx ATTACH PARTITION public.audit_events_2026_10_chain_kind_chain_id_seq_idx;
 
 
 --
@@ -1097,10 +1137,10 @@ ALTER INDEX public.audit_events_pkey ATTACH PARTITION public.audit_events_2026_1
 
 
 --
--- Name: audit_events_2026_11_chain_kind_chain_id_occurred_at_idx; Type: INDEX ATTACH; Schema: public; Owner: -
+-- Name: audit_events_2026_11_chain_kind_chain_id_seq_idx; Type: INDEX ATTACH; Schema: public; Owner: -
 --
 
-ALTER INDEX public.audit_events_chain_idx ATTACH PARTITION public.audit_events_2026_11_chain_kind_chain_id_occurred_at_idx;
+ALTER INDEX public.audit_events_chain_seq_idx ATTACH PARTITION public.audit_events_2026_11_chain_kind_chain_id_seq_idx;
 
 
 --
@@ -1111,10 +1151,10 @@ ALTER INDEX public.audit_events_pkey ATTACH PARTITION public.audit_events_2026_1
 
 
 --
--- Name: audit_events_2026_12_chain_kind_chain_id_occurred_at_idx; Type: INDEX ATTACH; Schema: public; Owner: -
+-- Name: audit_events_2026_12_chain_kind_chain_id_seq_idx; Type: INDEX ATTACH; Schema: public; Owner: -
 --
 
-ALTER INDEX public.audit_events_chain_idx ATTACH PARTITION public.audit_events_2026_12_chain_kind_chain_id_occurred_at_idx;
+ALTER INDEX public.audit_events_chain_seq_idx ATTACH PARTITION public.audit_events_2026_12_chain_kind_chain_id_seq_idx;
 
 
 --
@@ -1125,10 +1165,10 @@ ALTER INDEX public.audit_events_pkey ATTACH PARTITION public.audit_events_2026_1
 
 
 --
--- Name: audit_events_2027_01_chain_kind_chain_id_occurred_at_idx; Type: INDEX ATTACH; Schema: public; Owner: -
+-- Name: audit_events_2027_01_chain_kind_chain_id_seq_idx; Type: INDEX ATTACH; Schema: public; Owner: -
 --
 
-ALTER INDEX public.audit_events_chain_idx ATTACH PARTITION public.audit_events_2027_01_chain_kind_chain_id_occurred_at_idx;
+ALTER INDEX public.audit_events_chain_seq_idx ATTACH PARTITION public.audit_events_2027_01_chain_kind_chain_id_seq_idx;
 
 
 --
@@ -1139,10 +1179,10 @@ ALTER INDEX public.audit_events_pkey ATTACH PARTITION public.audit_events_2027_0
 
 
 --
--- Name: audit_events_2027_02_chain_kind_chain_id_occurred_at_idx; Type: INDEX ATTACH; Schema: public; Owner: -
+-- Name: audit_events_2027_02_chain_kind_chain_id_seq_idx; Type: INDEX ATTACH; Schema: public; Owner: -
 --
 
-ALTER INDEX public.audit_events_chain_idx ATTACH PARTITION public.audit_events_2027_02_chain_kind_chain_id_occurred_at_idx;
+ALTER INDEX public.audit_events_chain_seq_idx ATTACH PARTITION public.audit_events_2027_02_chain_kind_chain_id_seq_idx;
 
 
 --
@@ -1153,10 +1193,10 @@ ALTER INDEX public.audit_events_pkey ATTACH PARTITION public.audit_events_2027_0
 
 
 --
--- Name: audit_events_2027_03_chain_kind_chain_id_occurred_at_idx; Type: INDEX ATTACH; Schema: public; Owner: -
+-- Name: audit_events_2027_03_chain_kind_chain_id_seq_idx; Type: INDEX ATTACH; Schema: public; Owner: -
 --
 
-ALTER INDEX public.audit_events_chain_idx ATTACH PARTITION public.audit_events_2027_03_chain_kind_chain_id_occurred_at_idx;
+ALTER INDEX public.audit_events_chain_seq_idx ATTACH PARTITION public.audit_events_2027_03_chain_kind_chain_id_seq_idx;
 
 
 --
@@ -1167,10 +1207,10 @@ ALTER INDEX public.audit_events_pkey ATTACH PARTITION public.audit_events_2027_0
 
 
 --
--- Name: audit_events_2027_04_chain_kind_chain_id_occurred_at_idx; Type: INDEX ATTACH; Schema: public; Owner: -
+-- Name: audit_events_2027_04_chain_kind_chain_id_seq_idx; Type: INDEX ATTACH; Schema: public; Owner: -
 --
 
-ALTER INDEX public.audit_events_chain_idx ATTACH PARTITION public.audit_events_2027_04_chain_kind_chain_id_occurred_at_idx;
+ALTER INDEX public.audit_events_chain_seq_idx ATTACH PARTITION public.audit_events_2027_04_chain_kind_chain_id_seq_idx;
 
 
 --
@@ -1181,10 +1221,10 @@ ALTER INDEX public.audit_events_pkey ATTACH PARTITION public.audit_events_2027_0
 
 
 --
--- Name: audit_events_2027_05_chain_kind_chain_id_occurred_at_idx; Type: INDEX ATTACH; Schema: public; Owner: -
+-- Name: audit_events_2027_05_chain_kind_chain_id_seq_idx; Type: INDEX ATTACH; Schema: public; Owner: -
 --
 
-ALTER INDEX public.audit_events_chain_idx ATTACH PARTITION public.audit_events_2027_05_chain_kind_chain_id_occurred_at_idx;
+ALTER INDEX public.audit_events_chain_seq_idx ATTACH PARTITION public.audit_events_2027_05_chain_kind_chain_id_seq_idx;
 
 
 --
@@ -1195,10 +1235,10 @@ ALTER INDEX public.audit_events_pkey ATTACH PARTITION public.audit_events_2027_0
 
 
 --
--- Name: audit_events_2027_06_chain_kind_chain_id_occurred_at_idx; Type: INDEX ATTACH; Schema: public; Owner: -
+-- Name: audit_events_2027_06_chain_kind_chain_id_seq_idx; Type: INDEX ATTACH; Schema: public; Owner: -
 --
 
-ALTER INDEX public.audit_events_chain_idx ATTACH PARTITION public.audit_events_2027_06_chain_kind_chain_id_occurred_at_idx;
+ALTER INDEX public.audit_events_chain_seq_idx ATTACH PARTITION public.audit_events_2027_06_chain_kind_chain_id_seq_idx;
 
 
 --
@@ -1209,10 +1249,10 @@ ALTER INDEX public.audit_events_pkey ATTACH PARTITION public.audit_events_2027_0
 
 
 --
--- Name: audit_events_2027_07_chain_kind_chain_id_occurred_at_idx; Type: INDEX ATTACH; Schema: public; Owner: -
+-- Name: audit_events_2027_07_chain_kind_chain_id_seq_idx; Type: INDEX ATTACH; Schema: public; Owner: -
 --
 
-ALTER INDEX public.audit_events_chain_idx ATTACH PARTITION public.audit_events_2027_07_chain_kind_chain_id_occurred_at_idx;
+ALTER INDEX public.audit_events_chain_seq_idx ATTACH PARTITION public.audit_events_2027_07_chain_kind_chain_id_seq_idx;
 
 
 --
@@ -1223,10 +1263,10 @@ ALTER INDEX public.audit_events_pkey ATTACH PARTITION public.audit_events_2027_0
 
 
 --
--- Name: audit_events_2027_08_chain_kind_chain_id_occurred_at_idx; Type: INDEX ATTACH; Schema: public; Owner: -
+-- Name: audit_events_2027_08_chain_kind_chain_id_seq_idx; Type: INDEX ATTACH; Schema: public; Owner: -
 --
 
-ALTER INDEX public.audit_events_chain_idx ATTACH PARTITION public.audit_events_2027_08_chain_kind_chain_id_occurred_at_idx;
+ALTER INDEX public.audit_events_chain_seq_idx ATTACH PARTITION public.audit_events_2027_08_chain_kind_chain_id_seq_idx;
 
 
 --
@@ -1237,10 +1277,10 @@ ALTER INDEX public.audit_events_pkey ATTACH PARTITION public.audit_events_2027_0
 
 
 --
--- Name: audit_events_2027_09_chain_kind_chain_id_occurred_at_idx; Type: INDEX ATTACH; Schema: public; Owner: -
+-- Name: audit_events_2027_09_chain_kind_chain_id_seq_idx; Type: INDEX ATTACH; Schema: public; Owner: -
 --
 
-ALTER INDEX public.audit_events_chain_idx ATTACH PARTITION public.audit_events_2027_09_chain_kind_chain_id_occurred_at_idx;
+ALTER INDEX public.audit_events_chain_seq_idx ATTACH PARTITION public.audit_events_2027_09_chain_kind_chain_id_seq_idx;
 
 
 --
@@ -1251,10 +1291,10 @@ ALTER INDEX public.audit_events_pkey ATTACH PARTITION public.audit_events_2027_0
 
 
 --
--- Name: audit_events_2027_10_chain_kind_chain_id_occurred_at_idx; Type: INDEX ATTACH; Schema: public; Owner: -
+-- Name: audit_events_2027_10_chain_kind_chain_id_seq_idx; Type: INDEX ATTACH; Schema: public; Owner: -
 --
 
-ALTER INDEX public.audit_events_chain_idx ATTACH PARTITION public.audit_events_2027_10_chain_kind_chain_id_occurred_at_idx;
+ALTER INDEX public.audit_events_chain_seq_idx ATTACH PARTITION public.audit_events_2027_10_chain_kind_chain_id_seq_idx;
 
 
 --
@@ -1265,10 +1305,10 @@ ALTER INDEX public.audit_events_pkey ATTACH PARTITION public.audit_events_2027_1
 
 
 --
--- Name: audit_events_2027_11_chain_kind_chain_id_occurred_at_idx; Type: INDEX ATTACH; Schema: public; Owner: -
+-- Name: audit_events_2027_11_chain_kind_chain_id_seq_idx; Type: INDEX ATTACH; Schema: public; Owner: -
 --
 
-ALTER INDEX public.audit_events_chain_idx ATTACH PARTITION public.audit_events_2027_11_chain_kind_chain_id_occurred_at_idx;
+ALTER INDEX public.audit_events_chain_seq_idx ATTACH PARTITION public.audit_events_2027_11_chain_kind_chain_id_seq_idx;
 
 
 --
@@ -1279,10 +1319,10 @@ ALTER INDEX public.audit_events_pkey ATTACH PARTITION public.audit_events_2027_1
 
 
 --
--- Name: audit_events_2027_12_chain_kind_chain_id_occurred_at_idx; Type: INDEX ATTACH; Schema: public; Owner: -
+-- Name: audit_events_2027_12_chain_kind_chain_id_seq_idx; Type: INDEX ATTACH; Schema: public; Owner: -
 --
 
-ALTER INDEX public.audit_events_chain_idx ATTACH PARTITION public.audit_events_2027_12_chain_kind_chain_id_occurred_at_idx;
+ALTER INDEX public.audit_events_chain_seq_idx ATTACH PARTITION public.audit_events_2027_12_chain_kind_chain_id_seq_idx;
 
 
 --

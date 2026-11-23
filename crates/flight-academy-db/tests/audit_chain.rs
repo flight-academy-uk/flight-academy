@@ -333,6 +333,29 @@ async fn concurrent_writes_on_one_chain_succeed_and_stay_linear() {
         "every row is reachable from the first by its links"
     );
 
+    // seq runs 1..=WRITERS without gaps or repeats, and walking the rows in
+    // seq order follows the hash links exactly.
+    let by_seq: Vec<(i64, Vec<u8>, Option<Vec<u8>>)> = sqlx::query_as(
+        "SELECT seq, payload_hash, prev_hash FROM audit_events
+          WHERE chain_kind = 'tenant' AND chain_id = $1
+          ORDER BY seq",
+    )
+    .bind(tenant.id)
+    .fetch_all(db.pool())
+    .await
+    .unwrap();
+    let mut previous: Option<Vec<u8>> = None;
+    for (expected_seq, (seq, hash, prev)) in (1..).zip(&by_seq) {
+        assert_eq!(*seq, expected_seq, "seq has a gap or repeat");
+        assert_eq!(
+            *prev,
+            previous,
+            "row {seq} does not link to row {}",
+            seq - 1
+        );
+        previous = Some(hash.clone());
+    }
+
     let (seq, tip_hash): (i64, Option<Vec<u8>>) = sqlx::query_as(
         "SELECT seq, tip_hash FROM audit_chain_heads
           WHERE chain_kind = 'tenant' AND chain_id = $1",

@@ -15,7 +15,11 @@
 //!   `payload_hash` is the output of the hash, not an input to it.
 //! * `prev_hash` is the `payload_hash` of the previous row appended to the
 //!   same `(chain_kind, chain_id)` chain, as recorded in the chain's
-//!   `audit_chain_heads` row. `NULL` for the first row in a chain. When `NULL`, the second hasher update
+//!   `audit_chain_heads` row. `NULL` for the first row in a chain.
+//!
+//! Each row also carries `seq`, its position in the chain (1, 2, 3 ...),
+//! assigned from the head under the same lock. Chains are read in `seq`
+//! order. `seq` is not part of the hash input. When `NULL`, the second hasher update
 //!   is a no-op — the canonical input alone determines the first hash.
 //!
 //! ## Hash agility
@@ -37,7 +41,7 @@
 //!
 //! `occurred_at` is `clock_timestamp()` read while the head is locked, so
 //! within a chain it increases in append order unless the database clock
-//! steps backwards. It is not used to find the tip.
+//! steps backwards. It orders nothing: the chain is ordered by `seq`.
 //!
 //! Every audited write locks its domain rows first and the chain head
 //! last, which keeps the lock order fixed and the head held only for the
@@ -73,6 +77,9 @@ struct CanonicalAuditRow<'a> {
 #[derive(Debug, Clone)]
 pub struct AuditEvent {
     pub id: Uuid,
+    /// Position in its chain: 1 for the first row, then one more per
+    /// append. Chains are ordered by `seq`, not by `occurred_at`.
+    pub seq: i64,
     pub occurred_at: OffsetDateTime,
     pub payload_hash: Vec<u8>,
     /// `None` when this was the first row in the chain.
@@ -233,6 +240,7 @@ async fn append_in_tx(
     // as the previous holder committed it.
     let head = lock_chain_head(conn, chain_kind, chain_id).await?;
     let prev_hash = head.tip_hash;
+    let seq = head.seq + 1;
 
     // Read after the lock, so a writer that began earlier but waited does
     // not record a time older than the row it links to.
@@ -282,10 +290,10 @@ async fn append_in_tx(
     sqlx::query!(
         "INSERT INTO audit_events
             (id, occurred_at, actor_class, actor_id, tenant_id,
-             chain_kind, chain_id, prev_hash, payload, payload_hash)
+             chain_kind, chain_id, seq, prev_hash, payload, payload_hash)
          VALUES
             ($1, $2, $3, $4, $5,
-             $6, $7, $8, $9, $10)",
+             $6, $7, $8, $9, $10, $11)",
         row_id,
         occurred_at,
         actor_class,
@@ -293,6 +301,7 @@ async fn append_in_tx(
         tenant_id,
         chain_kind,
         chain_id,
+        seq,
         prev_hash.as_deref(),
         payload,
         &payload_hash
@@ -302,12 +311,13 @@ async fn append_in_tx(
 
     sqlx::query!(
         "UPDATE audit_chain_heads
-            SET seq              = seq + 1,
-                tip_hash         = $3,
-                last_occurred_at = $4
+            SET seq              = $3,
+                tip_hash         = $4,
+                last_occurred_at = $5
           WHERE chain_kind = $1 AND chain_id = $2",
         chain_kind,
         chain_id,
+        seq,
         &payload_hash,
         occurred_at
     )
@@ -316,6 +326,7 @@ async fn append_in_tx(
 
     Ok(AuditEvent {
         id: row_id,
+        seq,
         occurred_at,
         payload_hash,
         prev_hash,
@@ -324,6 +335,8 @@ async fn append_in_tx(
 
 /// The tip of a chain, read from its locked `audit_chain_heads` row.
 struct ChainHead {
+    /// Rows appended so far; 0 for an empty chain.
+    seq: i64,
     /// `None` while the chain has no rows.
     tip_hash: Option<Vec<u8>>,
 }
@@ -340,7 +353,7 @@ async fn lock_chain_head(
     loop {
         let head = sqlx::query_as!(
             ChainHead,
-            "SELECT tip_hash FROM audit_chain_heads
+            "SELECT seq, tip_hash FROM audit_chain_heads
               WHERE chain_kind = $1 AND chain_id = $2
                 FOR UPDATE",
             chain_kind,
