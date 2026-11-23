@@ -59,6 +59,8 @@ uuid = { workspace = true, features = ["serde", "v7"] }
 zeroize = { workspace = true }
 
 [dev-dependencies]
+# Known-answer tests for the zstd frame-header parser shared with build.rs.
+zstd = { workspace = true }
 sqlx = { workspace = true }
 flight-academy-test-support = { workspace = true }
 futures-util = { workspace = true }
