@@ -4,13 +4,14 @@
 # trailing version comment (e.g. `@<sha> # v1.2.3`); Dependabot keeps both
 # the SHA and the comment current.
 #
-# Layout: three jobs in parallel — `lint` (fmt + clippy, no Postgres),
-# `adr-status` (ADR statuses valid and Accepted ADRs unchanged apart from a
-# permitted status move), and `test` (cargo test + ADR-003 §E schema-drift
-# check, with a Postgres 18 service). `lint` failures surface in well under a minute; `test` runs
-# concurrently rather than blocked behind it. Both share the same
-# Swatinem/rust-cache namespace so registry + target/ are warm after the
-# first run on a branch.
+# Layout: three jobs in parallel - `lint` (fmt + clippy, no Postgres),
+# `adr-status` (ADR statuses valid, and Accepted ADRs unchanged apart from
+# a permitted status move), and `test` (cargo test + ADR-003 §E
+# schema-drift check, with a Postgres 18 service). `lint` failures surface
+# in well under a minute; `test` runs concurrently rather than blocked
+# behind it. `lint` and `test` share the same Swatinem/rust-cache
+# namespace so registry + target/ are warm after the first run on a
+# branch; `adr-status` builds nothing.
 #
 # MASH web tooling (Tailwind compile + asset hashing per ADR-020 §O) and
 # Mobile (apps/mobile) jobs land alongside those subsystems. Cross-cutting
@@ -115,9 +116,18 @@ jobs:
           fetch-depth: 0
 
       - name: ADR status and immutability
+        # On a push, the previous tip of main is not in the clone when it is
+        # all zeros (the first push of a ref) or was dropped by a force push;
+        # fall back to the parent commit.
         env:
           BASE_REF: ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || github.event.before }}
-        run: scripts/check-adr-immutable.sh "$BASE_REF"
+        run: |
+          base="$BASE_REF"
+          if ! git rev-parse --verify -q "$base^{commit}" >/dev/null; then
+            echo "base '$base' is not in the clone; comparing with HEAD^"
+            base=HEAD^
+          fi
+          scripts/check-adr-immutable.sh "$base"
 
   test:
     name: Test
