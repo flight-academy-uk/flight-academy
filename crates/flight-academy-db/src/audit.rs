@@ -15,12 +15,13 @@
 //!   `payload_hash` is the output of the hash, not an input to it.
 //! * `prev_hash` is the `payload_hash` of the previous row appended to the
 //!   same `(chain_kind, chain_id)` chain, as recorded in the chain's
-//!   `audit_chain_heads` row. `NULL` for the first row in a chain.
+//!   `audit_chain_heads` row. `NULL` for the first row in a chain. When
+//!   `NULL`, the second hasher update is a no-op — the canonical input
+//!   alone determines the first hash.
 //!
 //! Each row also carries `seq`, its position in the chain (1, 2, 3 ...),
 //! assigned from the head under the same lock. Chains are read in `seq`
-//! order. `seq` is not part of the hash input. When `NULL`, the second hasher update
-//!   is a no-op — the canonical input alone determines the first hash.
+//! order. `seq` is not part of the hash input.
 //!
 //! ## Hash agility
 //!
