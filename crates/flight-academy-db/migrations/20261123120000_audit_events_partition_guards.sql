@@ -15,8 +15,11 @@
 -- the supported PostgreSQL 18.
 --
 -- TRUNCATE triggers exist only at statement level and are not cloned, so
--- each partition gets its own. A partition created later must add one in
--- the same migration; a test checks that every partition has it.
+-- each partition gets its own. Whatever creates a partition later, a
+-- migration or code that creates partitions at runtime, must add its
+-- TRUNCATE trigger in the same transaction. A test checks that every
+-- partition present after the migrations carries both guards; it cannot
+-- see partitions created at runtime.
 
 DROP TRIGGER audit_events_no_update ON audit_events;
 DROP TRIGGER audit_events_no_delete ON audit_events;

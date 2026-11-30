@@ -55,29 +55,53 @@ async fn truncate_is_refused_on_the_parent_and_on_a_partition() {
     assert_refused(&db, &format!("TRUNCATE {partition}")).await;
 }
 
-/// TRUNCATE triggers are not cloned onto partitions, so each partition
-/// needs its own. This fails when a migration adds a partition without one.
+/// Every partition must carry both guards, enabled and calling the guard
+/// function: the row trigger cloned from the parent's
+/// `audit_events_no_update_or_delete`, and its own TRUNCATE trigger, which
+/// PostgreSQL does not clone. This fails when a partition is added without
+/// its TRUNCATE guard, or when either guard is disabled or replaced by a
+/// trigger of the same name that does something else.
 #[tokio::test]
-async fn every_partition_has_a_truncate_guard() {
+async fn every_partition_carries_both_guards() {
     let db = fresh_db().await;
-    let unguarded: Vec<String> = sqlx::query_scalar(
-        "SELECT c.relname::text
+    let partitions: Vec<(String, bool, bool)> = sqlx::query_as(
+        "WITH guard AS (
+             SELECT oid FROM pg_trigger
+              WHERE tgrelid = 'audit_events'::regclass
+                AND tgname = 'audit_events_no_update_or_delete'
+         )
+         SELECT c.relname::text,
+                EXISTS (
+                    SELECT 1 FROM pg_trigger t
+                     WHERE t.tgrelid = c.oid
+                       AND t.tgparentid = (SELECT oid FROM guard)
+                       AND t.tgenabled <> 'D'
+                       AND t.tgfoid = 'audit_events_immutable'::regproc
+                ),
+                EXISTS (
+                    SELECT 1 FROM pg_trigger t
+                     WHERE t.tgrelid = c.oid
+                       AND t.tgname = 'audit_events_no_truncate'
+                       AND NOT t.tgisinternal
+                       AND t.tgenabled <> 'D'
+                       AND t.tgfoid = 'audit_events_immutable'::regproc
+                       AND t.tgtype & 32 <> 0
+                )
            FROM pg_inherits i
            JOIN pg_class c ON c.oid = i.inhrelid
           WHERE i.inhparent = 'audit_events'::regclass
-            AND NOT EXISTS (
-                SELECT 1 FROM pg_trigger t
-                 WHERE t.tgrelid = c.oid
-                   AND t.tgname = 'audit_events_no_truncate'
-                   AND NOT t.tgisinternal
-            )
           ORDER BY 1",
     )
     .fetch_all(db.pool())
     .await
     .unwrap();
+    assert!(!partitions.is_empty(), "audit_events has no partitions");
+    let missing: Vec<_> = partitions
+        .into_iter()
+        .filter(|(_, row_guard, truncate_guard)| !(*row_guard && *truncate_guard))
+        .collect();
     assert!(
-        unguarded.is_empty(),
-        "partitions without a TRUNCATE guard: {unguarded:?}"
+        missing.is_empty(),
+        "partitions missing a guard (name, update/delete, truncate): {missing:?}"
     );
 }
