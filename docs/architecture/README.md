@@ -62,3 +62,5 @@ Architectural decisions accumulate context that is hard to recover later: what a
 | Superseded by ADR-XXX | Replaced; see linked ADR for current decision |
 | Deprecated | No longer applicable but not formally replaced |
 | Withdrawn | Number assigned but the proposal was abandoned |
+
+`scripts/check-adr-immutable.sh` enforces these locally (via `scripts/check-all.sh`) and in CI. Every ADR's status must be one of the values above. Draft and Proposed ADRs may change freely, including to Withdrawn. An Accepted ADR may change only in its Status row, and only to `Superseded by [ADR-NNN](ADR-NNN-title.md)`, naming an ADR that exists, or to `Deprecated`. Superseded, Deprecated and Withdrawn ADRs do not change.
