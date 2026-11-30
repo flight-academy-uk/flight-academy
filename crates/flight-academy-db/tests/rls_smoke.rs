@@ -33,8 +33,8 @@ async fn rls_isolates_tenants_and_excludes_user_chain() {
     // this should be invisible to all tenant-scoped queries below.
     sqlx::query(
         "INSERT INTO audit_events
-            (actor_class, chain_kind, chain_id, payload, payload_hash)
-         VALUES ('system', 'user', $1, '{}', '\\x00')",
+            (actor_class, chain_kind, chain_id, seq, payload, payload_hash)
+         VALUES ('system', 'user', $1, 1, '{}', '\\x00')",
     )
     .bind(Uuid::new_v4())
     .execute(db.pool())
