@@ -1293,13 +1293,6 @@ ALTER INDEX public.audit_events_pkey ATTACH PARTITION public.audit_events_2027_1
 
 
 --
--- Name: audit_events audit_events_no_delete; Type: TRIGGER; Schema: public; Owner: -
---
-
-CREATE TRIGGER audit_events_no_delete BEFORE DELETE ON public.audit_events FOR EACH STATEMENT EXECUTE FUNCTION public.audit_events_immutable();
-
-
---
 -- Name: audit_events audit_events_no_truncate; Type: TRIGGER; Schema: public; Owner: -
 --
 
@@ -1307,10 +1300,143 @@ CREATE TRIGGER audit_events_no_truncate BEFORE TRUNCATE ON public.audit_events F
 
 
 --
--- Name: audit_events audit_events_no_update; Type: TRIGGER; Schema: public; Owner: -
+-- Name: audit_events_2026_06 audit_events_no_truncate; Type: TRIGGER; Schema: public; Owner: -
 --
 
-CREATE TRIGGER audit_events_no_update BEFORE UPDATE ON public.audit_events FOR EACH STATEMENT EXECUTE FUNCTION public.audit_events_immutable();
+CREATE TRIGGER audit_events_no_truncate BEFORE TRUNCATE ON public.audit_events_2026_06 FOR EACH STATEMENT EXECUTE FUNCTION public.audit_events_immutable();
+
+
+--
+-- Name: audit_events_2026_07 audit_events_no_truncate; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER audit_events_no_truncate BEFORE TRUNCATE ON public.audit_events_2026_07 FOR EACH STATEMENT EXECUTE FUNCTION public.audit_events_immutable();
+
+
+--
+-- Name: audit_events_2026_08 audit_events_no_truncate; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER audit_events_no_truncate BEFORE TRUNCATE ON public.audit_events_2026_08 FOR EACH STATEMENT EXECUTE FUNCTION public.audit_events_immutable();
+
+
+--
+-- Name: audit_events_2026_09 audit_events_no_truncate; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER audit_events_no_truncate BEFORE TRUNCATE ON public.audit_events_2026_09 FOR EACH STATEMENT EXECUTE FUNCTION public.audit_events_immutable();
+
+
+--
+-- Name: audit_events_2026_10 audit_events_no_truncate; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER audit_events_no_truncate BEFORE TRUNCATE ON public.audit_events_2026_10 FOR EACH STATEMENT EXECUTE FUNCTION public.audit_events_immutable();
+
+
+--
+-- Name: audit_events_2026_11 audit_events_no_truncate; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER audit_events_no_truncate BEFORE TRUNCATE ON public.audit_events_2026_11 FOR EACH STATEMENT EXECUTE FUNCTION public.audit_events_immutable();
+
+
+--
+-- Name: audit_events_2026_12 audit_events_no_truncate; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER audit_events_no_truncate BEFORE TRUNCATE ON public.audit_events_2026_12 FOR EACH STATEMENT EXECUTE FUNCTION public.audit_events_immutable();
+
+
+--
+-- Name: audit_events_2027_01 audit_events_no_truncate; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER audit_events_no_truncate BEFORE TRUNCATE ON public.audit_events_2027_01 FOR EACH STATEMENT EXECUTE FUNCTION public.audit_events_immutable();
+
+
+--
+-- Name: audit_events_2027_02 audit_events_no_truncate; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER audit_events_no_truncate BEFORE TRUNCATE ON public.audit_events_2027_02 FOR EACH STATEMENT EXECUTE FUNCTION public.audit_events_immutable();
+
+
+--
+-- Name: audit_events_2027_03 audit_events_no_truncate; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER audit_events_no_truncate BEFORE TRUNCATE ON public.audit_events_2027_03 FOR EACH STATEMENT EXECUTE FUNCTION public.audit_events_immutable();
+
+
+--
+-- Name: audit_events_2027_04 audit_events_no_truncate; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER audit_events_no_truncate BEFORE TRUNCATE ON public.audit_events_2027_04 FOR EACH STATEMENT EXECUTE FUNCTION public.audit_events_immutable();
+
+
+--
+-- Name: audit_events_2027_05 audit_events_no_truncate; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER audit_events_no_truncate BEFORE TRUNCATE ON public.audit_events_2027_05 FOR EACH STATEMENT EXECUTE FUNCTION public.audit_events_immutable();
+
+
+--
+-- Name: audit_events_2027_06 audit_events_no_truncate; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER audit_events_no_truncate BEFORE TRUNCATE ON public.audit_events_2027_06 FOR EACH STATEMENT EXECUTE FUNCTION public.audit_events_immutable();
+
+
+--
+-- Name: audit_events_2027_07 audit_events_no_truncate; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER audit_events_no_truncate BEFORE TRUNCATE ON public.audit_events_2027_07 FOR EACH STATEMENT EXECUTE FUNCTION public.audit_events_immutable();
+
+
+--
+-- Name: audit_events_2027_08 audit_events_no_truncate; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER audit_events_no_truncate BEFORE TRUNCATE ON public.audit_events_2027_08 FOR EACH STATEMENT EXECUTE FUNCTION public.audit_events_immutable();
+
+
+--
+-- Name: audit_events_2027_09 audit_events_no_truncate; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER audit_events_no_truncate BEFORE TRUNCATE ON public.audit_events_2027_09 FOR EACH STATEMENT EXECUTE FUNCTION public.audit_events_immutable();
+
+
+--
+-- Name: audit_events_2027_10 audit_events_no_truncate; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER audit_events_no_truncate BEFORE TRUNCATE ON public.audit_events_2027_10 FOR EACH STATEMENT EXECUTE FUNCTION public.audit_events_immutable();
+
+
+--
+-- Name: audit_events_2027_11 audit_events_no_truncate; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER audit_events_no_truncate BEFORE TRUNCATE ON public.audit_events_2027_11 FOR EACH STATEMENT EXECUTE FUNCTION public.audit_events_immutable();
+
+
+--
+-- Name: audit_events_2027_12 audit_events_no_truncate; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER audit_events_no_truncate BEFORE TRUNCATE ON public.audit_events_2027_12 FOR EACH STATEMENT EXECUTE FUNCTION public.audit_events_immutable();
+
+
+--
+-- Name: audit_events audit_events_no_update_or_delete; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER audit_events_no_update_or_delete BEFORE DELETE OR UPDATE ON public.audit_events FOR EACH ROW EXECUTE FUNCTION public.audit_events_immutable();
 
 
 --
