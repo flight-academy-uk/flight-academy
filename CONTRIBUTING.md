@@ -120,6 +120,14 @@ cargo test --workspace                               # spins up testcontainers
 scripts/check-all.sh                                 # mirrors the CI quality gate
 ```
 
+Each integration-test binary starts one PostgreSQL container, with its data in memory (tmpfs) rather than a volume. The container outlives its binary; the next test binary to start removes any test container whose process has exited, so at most the last run's containers remain. To remove those as well:
+
+```bash
+docker rm -f $(docker ps -aq --filter label=flight-academy.test-support.owner-pid)
+```
+
+The same commands work with Podman: set `DOCKER_HOST` to the Podman socket for the tests, and use `podman` in place of `docker`.
+
 ### Running the server locally
 
 `serve` needs a database and a key file for the keyed hashes written to audit rows: at least 32 random bytes, readable only by you, kept outside the repository and stable across restarts. `serve` warns if group or others can read it.
