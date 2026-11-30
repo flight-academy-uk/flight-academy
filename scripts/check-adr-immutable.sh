@@ -6,9 +6,9 @@
 # not rewritten; a changed decision is a new ADR that supersedes the old one.
 #
 # Draft and Proposed ADRs may change freely, including to Withdrawn.
-# Superseded, Deprecated and Withdrawn ADRs are frozen. A superseding ADR
-# must itself be in force or on its way (Draft, Proposed or Accepted), and
-# the Status column of the README's index must match each ADR's Status row.
+# Superseded, Deprecated and Withdrawn ADRs are frozen. On every run, each
+# superseding ADR must itself be Draft, Proposed or Accepted, and the
+# Status column of the README's index must match each ADR's Status row.
 #
 # Compares the working tree (committed and uncommitted changes) against the
 # merge base with the base ref: the first argument, else origin/main if
@@ -64,6 +64,29 @@ is_known_status() {
   [ -n "$(superseded_parts "$1")" ]
 }
 
+# For a Superseded ADR $1 with status $2: the link text matches its
+# target, the target exists and is another ADR, and the target is Draft,
+# Proposed or Accepted. Checked on every run, not only when the status
+# moves, so withdrawing or deprecating a replacement fails while an ADR
+# still points at it.
+check_superseded() {
+  # shellcheck disable=SC2046 # split "label target number" into $2..$4
+  set -- "$1" $(superseded_parts "$2")
+  if [ "$2" != "$4" ]; then
+    fail "$1" "link text $2 does not match its target $3"
+  elif [ "$adr_dir/$3" = "$1" ]; then
+    fail "$1" "an ADR cannot supersede itself"
+  elif [ ! -f "$adr_dir/$3" ]; then
+    fail "$1" "superseding ADR $adr_dir/$3 does not exist"
+  else
+    target_status=$(status_of "$(cat "$adr_dir/$3")")
+    case "$target_status" in
+      Draft | Proposed | Accepted) ;;
+      *) fail "$1" "superseding ADR $3 has status '$target_status'; it must be Draft, Proposed or Accepted" ;;
+    esac
+  fi
+}
+
 # "file<TAB>status" for each row of the README's ADR index. The status is
 # the second-to-last column, counted from the end so a title holding a
 # pipe cannot shift it.
@@ -83,6 +106,8 @@ for adr in "$adr_dir"/ADR-[0-9]*.md; do
     fail "$adr" "no '| **Status** | ... |' row"
   elif ! is_known_status "$adr_status"; then
     fail "$adr" "status '$adr_status' is not one listed in $adr_dir/README.md"
+  elif [ -n "$(superseded_parts "$adr_status")" ]; then
+    check_superseded "$adr" "$adr_status"
   fi
   indexed=$(printf '%s\n' "$index_rows" \
     | awk -F"$tab" -v f="${adr##*/}" '$1 == f { print $2; n++ } END { if (n == 0) print "(not indexed)" }')
@@ -114,8 +139,12 @@ while IFS="$tab" read -r change adr new_path; do
   esac
 
   diff=$(git diff -U0 "$base" -- "$adr")
-  removed=$(printf '%s\n' "$diff" | sed -n -e '/^--- /d' -e '/^-/p')
-  added=$(printf '%s\n' "$diff" | sed -n -e '/^+++ /d' -e '/^+/p')
+  # Only lines after the first hunk marker: the ---/+++ file headers come
+  # before it, and a content line that itself starts with "-- " or "++ "
+  # must still count.
+  hunks=$(printf '%s\n' "$diff" | sed -n '/^@@/,$p')
+  removed=$(printf '%s\n' "$hunks" | sed -n '/^-/p')
+  added=$(printf '%s\n' "$hunks" | sed -n '/^+/p')
   [ -z "$removed$added" ] && continue
 
   if [ "$base_status" != Accepted ]; then
@@ -142,22 +171,7 @@ while IFS="$tab" read -r change adr new_path; do
     fail "$adr" "an Accepted ADR may only become 'Deprecated' or 'Superseded by [ADR-NNN](ADR-NNN-title.md)', not '$new_status'"
     continue
   fi
-  read -r label target target_number <<EOF
-$parts
-EOF
-  if [ "$label" != "$target_number" ]; then
-    fail "$adr" "link text $label does not match its target $target"
-  elif [ "$adr_dir/$target" = "$adr" ]; then
-    fail "$adr" "an ADR cannot supersede itself"
-  elif [ ! -f "$adr_dir/$target" ]; then
-    fail "$adr" "superseding ADR $adr_dir/$target does not exist"
-  else
-    target_status=$(status_of "$(cat "$adr_dir/$target")")
-    case "$target_status" in
-      Draft | Proposed | Accepted) ;;
-      *) fail "$adr" "superseding ADR $target has status '$target_status'; it must be Draft, Proposed or Accepted" ;;
-    esac
-  fi
+  # The superseding ADR itself is checked for every Superseded ADR above.
 done <<EOF
 $changes
 EOF
