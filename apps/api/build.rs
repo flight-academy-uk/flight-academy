@@ -50,6 +50,10 @@ use std::process::{Command, exit};
 
 use sha2::{Digest, Sha256};
 
+#[path = "build-support/zstd_window.rs"]
+mod zstd_window;
+use zstd_window::{ZSTD_HTTP_MAX_WINDOW, zstd_window_size};
+
 fn main() {
     let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
     let out_dir = PathBuf::from(env::var("OUT_DIR").unwrap());
@@ -59,6 +63,7 @@ fn main() {
     // adds a class triggers a rebuild; without this the previous CSS would
     // be reused and the new class would render unstyled.
     println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rerun-if-changed=build-support");
     println!("cargo:rerun-if-changed=styles/app.css");
     println!("cargo:rerun-if-changed=src");
     println!("cargo:rerun-if-changed=package.json");
@@ -400,11 +405,36 @@ fn hash_rename_and_compress(static_dir: &Path, file_rel: &str, precompress: bool
 /// trade-off as brotli q11 — slowest at compile, smallest on the wire.
 /// zstd sits at the top of the `Accept-Encoding` negotiation priority
 /// (Chrome 123+ / Firefox 126+ advertise it).
+///
+/// One-shot compression records the content size in the frame header, so
+/// the frame's window is the file's size. Streaming compression at level
+/// 22 declares a 128 MiB window instead, and RFC 9659 (Window Sizing for
+/// Zstandard Content Encoding) says "encoders MUST NOT generate frames
+/// requiring a Window_Size larger than 8 MB": browsers refuse such a
+/// frame, and a refused stylesheet leaves the page unstyled. The build
+/// stops if a frame would exceed the limit.
 fn write_zstd(path: &Path, bytes: &[u8]) {
-    let compressed = zstd::encode_all(bytes, 22).unwrap_or_else(|e| {
+    let compressed = zstd::bulk::compress(bytes, 22).unwrap_or_else(|e| {
         eprintln!("build.rs: zstd encode {} failed: {e}", path.display());
         exit(1);
     });
+    match zstd_window_size(&compressed) {
+        Some(window) if window <= ZSTD_HTTP_MAX_WINDOW => {}
+        Some(window) => {
+            eprintln!(
+                "build.rs: zstd frame for {} needs a {window} byte window; HTTP allows at most {ZSTD_HTTP_MAX_WINDOW} (RFC 9659)",
+                path.display()
+            );
+            exit(1);
+        }
+        None => {
+            eprintln!(
+                "build.rs: zstd output for {} does not start with a recognisable zstd frame header",
+                path.display()
+            );
+            exit(1);
+        }
+    }
     std::fs::write(path, &compressed).unwrap_or_else(|e| {
         eprintln!("build.rs: write {} failed: {e}", path.display());
         exit(1);
