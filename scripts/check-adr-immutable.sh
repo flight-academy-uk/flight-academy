@@ -6,9 +6,10 @@
 # not rewritten; a changed decision is a new ADR that supersedes the old one.
 #
 # Draft and Proposed ADRs may change freely, including to Withdrawn.
-# Superseded, Deprecated and Withdrawn ADRs are frozen. On every run, each
-# superseding ADR must itself be Draft, Proposed or Accepted, and the
-# Status column of the README's index must match each ADR's Status row.
+# Superseded, Deprecated and Withdrawn ADRs are frozen. On every run, the
+# chain of replacements from each Superseded ADR must end at an ADR that
+# is Draft, Proposed, Accepted or Deprecated, and the Status column of the
+# README's index must match each ADR's Status row.
 #
 # Compares the working tree (committed and uncommitted changes) against the
 # merge base with the base ref: the first argument, else origin/main if
@@ -65,26 +66,48 @@ is_known_status() {
 }
 
 # For a Superseded ADR $1 with status $2: the link text matches its
-# target, the target exists and is another ADR, and the target is Draft,
-# Proposed or Accepted. Checked on every run, not only when the status
-# moves, so withdrawing or deprecating a replacement fails while an ADR
-# still points at it.
+# target, the target exists and is another ADR, and the chain of
+# replacements from it ends at an ADR that is Draft, Proposed, Accepted
+# or Deprecated. Checked on every run, not only when the status moves, so
+# withdrawing a replacement fails while an ADR still points at it, and an
+# ADR that replaced another can itself be superseded or deprecated. A
+# chain that reaches an ADR it has already passed through is a loop.
 check_superseded() {
   # shellcheck disable=SC2046 # split "label target number" into $2..$4
   set -- "$1" $(superseded_parts "$2")
   if [ "$2" != "$4" ]; then
     fail "$1" "link text $2 does not match its target $3"
+    return
   elif [ "$adr_dir/$3" = "$1" ]; then
     fail "$1" "an ADR cannot supersede itself"
-  elif [ ! -f "$adr_dir/$3" ]; then
-    fail "$1" "superseding ADR $adr_dir/$3 does not exist"
-  else
-    target_status=$(status_of "$(cat "$adr_dir/$3")")
-    case "$target_status" in
-      Draft | Proposed | Accepted) ;;
-      *) fail "$1" "superseding ADR $3 has status '$target_status'; it must be Draft, Proposed or Accepted" ;;
-    esac
+    return
   fi
+  chain=$3
+  next=$3
+  while :; do
+    if [ ! -f "$adr_dir/$next" ]; then
+      fail "$1" "superseding ADR $adr_dir/$next does not exist (chain: $chain)"
+      return
+    fi
+    next_status=$(status_of "$(cat "$adr_dir/$next")")
+    case "$next_status" in
+      Draft | Proposed | Accepted | Deprecated) return ;;
+    esac
+    parts=$(superseded_parts "$next_status")
+    if [ -z "$parts" ]; then
+      fail "$1" "chain of superseding ADRs ends at $next with status '$next_status' (chain: $chain)"
+      return
+    fi
+    next=${parts#* }
+    next=${next%% *}
+    case " -> $chain -> " in
+      *" -> $next -> "*)
+        fail "$1" "chain of superseding ADRs loops: $chain -> $next"
+        return
+        ;;
+    esac
+    chain="$chain -> $next"
+  done
 }
 
 # "file<TAB>status" for each row of the README's ADR index. The status is
