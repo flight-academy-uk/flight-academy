@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Run typos (spell check), cargo fmt --check, cargo clippy -D warnings,
-# cargo doc with warnings denied, and ShellCheck against the public scripts. Mirrors what CI runs so contributors
-# can catch issues before opening a PR.
+# cargo doc with warnings denied, and ShellCheck against the public
+# scripts. Mirrors what CI runs so contributors can catch issues before
+# opening a PR.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 

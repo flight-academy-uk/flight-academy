@@ -111,7 +111,8 @@ jobs:
     name: Internal labels
     # Tracked files must not carry internal planning labels (delivery-slice
     # names, work-item codes, private note names or links, personal paths).
-    # Applied migrations and frozen ADRs are skipped; see the script header.
+    # Migrations already on the base and frozen ADRs are skipped; see the
+    # script header. The base is found the same way as for ADR status.
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -119,9 +120,18 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
 
       - name: Internal labels
-        run: scripts/check-internal-labels.sh
+        env:
+          BASE_REF: ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || github.event.before }}
+        run: |
+          base="$BASE_REF"
+          if ! git rev-parse --verify -q "$base^{commit}" >/dev/null; then
+            echo "base '$base' is not in the clone; comparing with HEAD^"
+            base=HEAD^
+          fi
+          scripts/check-internal-labels.sh "$base"
 
   adr-status:
     name: ADR status

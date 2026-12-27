@@ -287,7 +287,7 @@ fn init_tracing() {
 }
 
 /// Read the audit key file, refusing one shorter than the minimum. A file
-/// that group or others can read or write is allowed but warned about: the
+/// that group or others have any access to is allowed but warned about: the
 /// key is what keeps the slug hashes in Deny rows from being reversed, and
 /// whoever can write it can replace it.
 fn read_audit_key(path: &std::path::Path) -> Result<flight_academy_api::AuditKey> {
@@ -306,7 +306,7 @@ fn read_audit_key(path: &std::path::Path) -> Result<flight_academy_api::AuditKey
             tracing::warn!(
                 path = %path.display(),
                 mode = format!("{:o}", mode & 0o777),
-                "FA_AUDIT_KEY_FILE is readable or writable by group or others; restrict it to the server's user (chmod 600)"
+                "FA_AUDIT_KEY_FILE is accessible to group or others; restrict it to the server's user (chmod 600)"
             );
         }
     }
@@ -316,7 +316,8 @@ fn read_audit_key(path: &std::path::Path) -> Result<flight_academy_api::AuditKey
     })
 }
 
-/// Whether a Unix file mode lets the group or others read or write.
+/// Whether a Unix file mode gives the group or others any access (read,
+/// write or execute).
 #[cfg(unix)]
 fn accessible_by_others(mode: u32) -> bool {
     mode & 0o077 != 0
