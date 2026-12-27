@@ -123,3 +123,100 @@ async fn migrating_an_existing_database_hands_its_objects_to_app_migrator() {
     db.migrate().await.expect("migrate again");
     assert!(objects_not_owned_by_app_migrator(&db).await.is_empty());
 }
+
+/// A database stopped part-way through the migration history, with audit
+/// rows, upgrades as before: the existing migrations, including the one
+/// that copies chain heads into a table with forced RLS, still run as the
+/// connecting role.
+#[tokio::test]
+async fn a_part_migrated_database_with_audit_rows_still_upgrades() {
+    let (db, guard) = empty_db().await;
+    // Up to the monthly partitions, before chain heads existed.
+    migrator()
+        .run_to(20261122120000, db.pool())
+        .await
+        .expect("migrate part-way as the superuser");
+    sqlx::query(
+        "INSERT INTO audit_events
+             (actor_class, chain_kind, payload, payload_hash)
+         VALUES ('system', 'platform', '{}', '\\x00')",
+    )
+    .execute(db.pool())
+    .await
+    .expect("seed an audit row");
+
+    db.migrate().await.expect("migrate the rest");
+    drop(guard);
+
+    let others = objects_not_owned_by_app_migrator(&db).await;
+    assert!(others.is_empty(), "objects with another owner: {others:?}");
+    let seq: i64 =
+        sqlx::query_scalar("SELECT seq FROM audit_chain_heads WHERE chain_kind = 'platform'")
+            .fetch_one(db.pool())
+            .await
+            .expect("the platform chain has a head");
+    assert_eq!(seq, 1);
+}
+
+/// The usual production login: a separate non-superuser role granted
+/// `app_migrator`. It migrates without the administrative steps.
+#[tokio::test]
+async fn a_login_role_granted_app_migrator_can_migrate() {
+    let db = fresh_db().await;
+    sqlx::raw_sql(
+        "DO $$ BEGIN
+           IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'fa_test_migrate_login') THEN
+             CREATE ROLE fa_test_migrate_login LOGIN PASSWORD 'fa_test_migrate_login';
+           END IF;
+         END $$;
+         GRANT app_migrator TO fa_test_migrate_login;",
+    )
+    .execute(db.pool())
+    .await
+    .expect("create the login role");
+
+    let options = db
+        .pool()
+        .connect_options()
+        .as_ref()
+        .clone()
+        .username("fa_test_migrate_login")
+        .password("fa_test_migrate_login");
+    let login = Db::from_pool(
+        sqlx::PgPool::connect_with(options)
+            .await
+            .expect("connect as the login role"),
+    );
+    login
+        .migrate()
+        .await
+        .expect("migrate as a member of app_migrator");
+
+    let others = objects_not_owned_by_app_migrator(&db).await;
+    assert!(others.is_empty(), "objects with another owner: {others:?}");
+}
+
+/// Objects in the same database that belong to another role, such as
+/// another tool's tables, are not handed over.
+#[tokio::test]
+async fn objects_owned_by_other_roles_are_left_alone() {
+    let (db, guard) = empty_db().await;
+    sqlx::raw_sql(
+        "DO $$ BEGIN
+           IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'fa_test_other_tool') THEN
+             CREATE ROLE fa_test_other_tool NOLOGIN;
+           END IF;
+         END $$;
+         CREATE TABLE other_tool_metrics (id int);
+         ALTER TABLE other_tool_metrics OWNER TO fa_test_other_tool;",
+    )
+    .execute(db.pool())
+    .await
+    .expect("create another tool's table");
+
+    db.migrate().await.expect("migrate");
+    drop(guard);
+
+    let others = objects_not_owned_by_app_migrator(&db).await;
+    assert_eq!(others, ["other_tool_metrics (fa_test_other_tool)"]);
+}

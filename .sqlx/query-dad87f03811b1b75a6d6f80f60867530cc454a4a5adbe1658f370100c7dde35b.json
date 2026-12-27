@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DO $hand_over$\nDECLARE\n    obj record;\nBEGIN\n    IF (SELECT nspowner FROM pg_namespace WHERE nspname = 'public')\n           <> 'app_migrator'::regrole THEN\n        ALTER SCHEMA public OWNER TO app_migrator;\n        RAISE NOTICE 'schema public now owned by app_migrator';\n    END IF;\n\n    FOR obj IN\n        SELECT c.oid::regclass AS name\n          FROM pg_class c\n         WHERE c.relnamespace = 'public'::regnamespace\n           AND c.relkind IN ('r', 'p', 'v', 'm', 'S', 'f')\n           AND c.relowner = (SELECT oid FROM pg_roles WHERE rolname = current_user)\n           AND NOT EXISTS (\n               SELECT 1 FROM pg_depend d\n                WHERE d.classid = 'pg_class'::regclass\n                  AND d.objid = c.oid\n                  AND (d.deptype = 'e'\n                       OR (c.relkind = 'S' AND d.deptype IN ('a', 'i'))))\n    LOOP\n        EXECUTE format('ALTER TABLE %s OWNER TO app_migrator', obj.name);\n        RAISE NOTICE '% now owned by app_migrator', obj.name;\n    END LOOP;\n\n    FOR obj IN\n        SELECT p.oid::regprocedure AS name\n          FROM pg_proc p\n         WHERE p.pronamespace = 'public'::regnamespace\n           AND p.proowner = (SELECT oid FROM pg_roles WHERE rolname = current_user)\n           AND NOT EXISTS (\n               SELECT 1 FROM pg_depend d\n                WHERE d.classid = 'pg_proc'::regclass\n                  AND d.objid = p.oid\n                  AND d.deptype = 'e')\n    LOOP\n        EXECUTE format('ALTER ROUTINE %s OWNER TO app_migrator', obj.name);\n        RAISE NOTICE '% now owned by app_migrator', obj.name;\n    END LOOP;\nEND\n$hand_over$;",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "dad87f03811b1b75a6d6f80f60867530cc454a4a5adbe1658f370100c7dde35b"
+}
