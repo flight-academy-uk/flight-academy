@@ -4,8 +4,17 @@
 //!
 //! Strategy:
 //! - **One Postgres container per test binary**, lazily started via a
-//!   tokio `OnceCell` on first call. Container shuts down when the binary
-//!   exits.
+//!   tokio `OnceCell` on first call. The container lives in a `static`, and
+//!   Rust does not drop statics at exit, so nothing stops it when the
+//!   binary ends. Instead each container is labelled with the owning
+//!   process and boot, and every binary removes containers whose owner has
+//!   gone before starting its own (see `remove_orphaned_containers`). Its
+//!   data directory is a tmpfs, so no volume outlives it on disk.
+//! - Ownership is judged through this host's `/proc`. Test runs that share
+//!   one container engine from different PID namespaces (toolbox,
+//!   distrobox, a containerised CI runner) cannot see each other's
+//!   processes, so each would remove the other's containers. Run them
+//!   against separate engines.
 //! - **Fresh database per test**, created inside the shared container with
 //!   a UUID-suffixed name. Migrations applied automatically.
 //! - The pattern sidesteps `sqlx::test`'s implicit transaction-rollback,
@@ -14,7 +23,7 @@
 //!   outer rollback would undo the role change the transaction depends on.
 #![allow(clippy::disallowed_methods)] // Test code: runtime SQL for per-test databases, seeding and catalogue checks.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
 use flight_academy_auth::{ActorClass, Role, Subject};
 use flight_academy_core::{TenantId, UserId};
@@ -22,7 +31,15 @@ use flight_academy_db::{Db, Tenant};
 use sqlx::PgPool;
 use testcontainers_modules::{
     postgres::Postgres,
-    testcontainers::{ContainerAsync, ImageExt, runners::AsyncRunner},
+    testcontainers::{
+        ContainerAsync, ImageExt,
+        bollard::{
+            Docker,
+            query_parameters::{ListContainersOptionsBuilder, RemoveContainerOptionsBuilder},
+        },
+        core::Mount,
+        runners::AsyncRunner,
+    },
 };
 use tokio::sync::{Mutex, OnceCell};
 use uuid::Uuid;
@@ -36,16 +53,94 @@ static CONTAINER: OnceCell<ContainerAsync<Postgres>> = OnceCell::const_new();
 /// in parallel once `fresh_db` returns.
 static MIGRATE_LOCK: Mutex<()> = Mutex::const_new(());
 
+/// Label carrying the PID of the test process that owns a container.
+const OWNER_PID_LABEL: &str = "flight-academy.test-support.owner-pid";
+/// Label carrying the kernel boot ID at the time the container started.
+/// PIDs restart at boot, so a container from an earlier boot is orphaned
+/// whatever its PID label says.
+const OWNER_BOOT_LABEL: &str = "flight-academy.test-support.owner-boot";
+
+/// The kernel's boot ID; `None` where `/proc` does not provide one, in
+/// which case ownership cannot be checked and nothing is removed.
+fn boot_id() -> Option<String> {
+    std::fs::read_to_string("/proc/sys/kernel/random/boot_id")
+        .ok()
+        .map(|id| id.trim().to_owned())
+}
+
+/// Whether a container's owner labels name a process still running on
+/// this boot. A container without well-formed labels counts as owned, so
+/// it is left alone.
+fn owner_is_running(labels: &HashMap<String, String>, boot: &str) -> bool {
+    let Some(pid) = labels
+        .get(OWNER_PID_LABEL)
+        .and_then(|p| p.parse::<u32>().ok())
+    else {
+        return true;
+    };
+    match labels.get(OWNER_BOOT_LABEL) {
+        Some(container_boot) if container_boot == boot => {
+            std::path::Path::new("/proc").join(pid.to_string()).exists()
+        }
+        Some(_) => false,
+        None => true,
+    }
+}
+
+/// Remove test containers left by test processes that have exited.
+///
+/// The container in [`CONTAINER`] is never dropped, so it outlives its
+/// binary however that binary ends: normal exit, panic, or signal. Each
+/// binary therefore removes, before starting its own, every container
+/// carrying [`OWNER_PID_LABEL`] whose owner is no longer running. Only
+/// containers this helper labelled are considered, and a container whose
+/// owner is still running (another test binary in parallel) is kept. Any
+/// failure here is ignored: cleanup must never fail a test run.
+async fn remove_orphaned_containers() {
+    let Some(boot) = boot_id() else { return };
+    let Ok(docker) = Docker::connect_with_defaults() else {
+        return;
+    };
+    let filters = HashMap::from([("label", vec![OWNER_PID_LABEL])]);
+    let options = ListContainersOptionsBuilder::new()
+        .all(true)
+        .filters(&filters)
+        .build();
+    let Ok(containers) = docker.list_containers(Some(options)).await else {
+        return;
+    };
+    for container in containers {
+        let labels = container.labels.unwrap_or_default();
+        if owner_is_running(&labels, &boot) {
+            continue;
+        }
+        if let Some(id) = container.id {
+            let remove = RemoveContainerOptionsBuilder::new()
+                .force(true)
+                .v(true)
+                .build();
+            let _ = docker.remove_container(&id, Some(remove)).await;
+        }
+    }
+}
+
 async fn container() -> &'static ContainerAsync<Postgres> {
     CONTAINER
         .get_or_init(|| async {
-            // PG 18 matches docker-compose.dev.yml and is what production
-            // CNPG can target (ADR-002 §G); the migration set was made
-            // PG 17+ portable in 20260605120100 (audit_events triggers
-            // switched from FOR EACH ROW to FOR EACH STATEMENT — partitioned
-            // tables disallow row triggers on the parent in PG 17+).
-            Postgres::default()
+            remove_orphaned_containers().await;
+            let mut request = Postgres::default()
+                // PG 18 matches docker-compose.dev.yml and is what
+                // production CNPG can target (ADR-002 §G).
                 .with_tag("18")
+                // The image declares /var/lib/postgresql a volume; a tmpfs
+                // there keeps the cluster in memory and stops an anonymous
+                // volume being left on disk for every test binary.
+                .with_mount(Mount::tmpfs_mount("/var/lib/postgresql"))
+                .with_label(OWNER_PID_LABEL, std::process::id().to_string());
+            if let Some(boot) = boot_id() {
+                request = request.with_label(OWNER_BOOT_LABEL, boot);
+            }
+            request
                 .start()
                 .await
                 .expect("failed to start test Postgres container")
@@ -65,7 +160,7 @@ async fn admin_dsn() -> String {
 /// migrations, and return a `Db` handle. Each call yields an isolated
 /// database — tests do not see each other's rows.
 ///
-/// The CREATE DATABASE + migration phase holds [`MIGRATE_LOCK`] to
+/// The CREATE DATABASE + migration phase holds `MIGRATE_LOCK` to
 /// serialise across parallel tests. This is needed because roles
 /// (`app_migrator`, `app_api`) are cluster-global in PostgreSQL, and the
 /// init migration's `IF NOT EXISTS` check is not atomic with the
@@ -172,5 +267,82 @@ pub async fn seed_tenant_audit_events(db: &Db, tenant_id: TenantId, count: usize
         )
         .await
         .expect("seed audit event");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use testcontainers_modules::testcontainers::bollard::models::MountPointTypeEnum;
+
+    fn labels(pairs: &[(&str, &str)]) -> HashMap<String, String> {
+        pairs
+            .iter()
+            .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+            .collect()
+    }
+
+    const BOOT: &str = "this-boot";
+
+    #[test]
+    fn a_running_owner_on_this_boot_keeps_its_container() {
+        let own = std::process::id().to_string();
+        let l = labels(&[(OWNER_PID_LABEL, &own), (OWNER_BOOT_LABEL, BOOT)]);
+        assert!(owner_is_running(&l, BOOT));
+    }
+
+    #[test]
+    fn an_exited_owner_on_this_boot_does_not() {
+        // PIDs never reach u32::MAX on Linux (pid_max is at most 2^22).
+        let gone = u32::MAX.to_string();
+        let l = labels(&[(OWNER_PID_LABEL, &gone), (OWNER_BOOT_LABEL, BOOT)]);
+        assert!(!owner_is_running(&l, BOOT));
+    }
+
+    #[test]
+    fn an_owner_from_an_earlier_boot_does_not_whatever_its_pid() {
+        let own = std::process::id().to_string();
+        let l = labels(&[(OWNER_PID_LABEL, &own), (OWNER_BOOT_LABEL, "earlier-boot")]);
+        assert!(!owner_is_running(&l, BOOT));
+    }
+
+    /// The leak this module guards against is an anonymous volume per
+    /// test binary, so check the running container itself: no mount of
+    /// type `volume`, and labelled with this process as its owner. A new
+    /// image tag that moved the data directory would leave the tmpfs in
+    /// place but bring a volume back, which this catches.
+    #[tokio::test]
+    async fn the_shared_container_has_no_volume_and_names_its_owner() {
+        let id = container().await.id().to_owned();
+        let docker = Docker::connect_with_defaults().expect("container engine");
+        let inspect = docker
+            .inspect_container(&id, None)
+            .await
+            .expect("inspect test container");
+        let volumes: Vec<_> = inspect
+            .mounts
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|m| m.typ == Some(MountPointTypeEnum::VOLUME))
+            .collect();
+        assert!(volumes.is_empty(), "volume mounts: {volumes:?}");
+        let labels = inspect.config.and_then(|c| c.labels).unwrap_or_default();
+        assert_eq!(
+            labels.get(OWNER_PID_LABEL).map(String::as_str),
+            Some(std::process::id().to_string().as_str())
+        );
+    }
+
+    #[test]
+    fn labels_that_cannot_be_checked_keep_the_container() {
+        let gone = u32::MAX.to_string();
+        for l in [
+            labels(&[]),
+            labels(&[(OWNER_PID_LABEL, "not-a-pid"), (OWNER_BOOT_LABEL, BOOT)]),
+            labels(&[(OWNER_PID_LABEL, "../1"), (OWNER_BOOT_LABEL, BOOT)]),
+            labels(&[(OWNER_PID_LABEL, &gone)]),
+        ] {
+            assert!(owner_is_running(&l, BOOT), "{l:?}");
+        }
     }
 }
