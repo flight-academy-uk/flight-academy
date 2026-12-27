@@ -287,8 +287,9 @@ fn init_tracing() {
 }
 
 /// Read the audit key file, refusing one shorter than the minimum. A file
-/// others can read is allowed but warned about: the key is what keeps the
-/// slug hashes in Deny rows from being reversed.
+/// that group or others can read or write is allowed but warned about: the
+/// key is what keeps the slug hashes in Deny rows from being reversed, and
+/// whoever can write it can replace it.
 fn read_audit_key(path: &std::path::Path) -> Result<flight_academy_api::AuditKey> {
     let key_file = |source| Error::KeyFile {
         path: path.to_owned(),
@@ -301,11 +302,11 @@ fn read_audit_key(path: &std::path::Path) -> Result<flight_academy_api::AuditKey
             .map_err(key_file)?
             .permissions()
             .mode();
-        if readable_by_others(mode) {
+        if accessible_by_others(mode) {
             tracing::warn!(
                 path = %path.display(),
                 mode = format!("{:o}", mode & 0o777),
-                "FA_AUDIT_KEY_FILE is readable by group or others; restrict it to the server's user (chmod 600)"
+                "FA_AUDIT_KEY_FILE is readable or writable by group or others; restrict it to the server's user (chmod 600)"
             );
         }
     }
@@ -317,7 +318,7 @@ fn read_audit_key(path: &std::path::Path) -> Result<flight_academy_api::AuditKey
 
 /// Whether a Unix file mode lets the group or others read or write.
 #[cfg(unix)]
-fn readable_by_others(mode: u32) -> bool {
+fn accessible_by_others(mode: u32) -> bool {
     mode & 0o077 != 0
 }
 
@@ -385,9 +386,13 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn only_owner_only_modes_pass_quietly() {
-        assert!(!readable_by_others(0o100_600));
-        assert!(!readable_by_others(0o100_400));
-        assert!(readable_by_others(0o100_640));
-        assert!(readable_by_others(0o100_604));
+        assert!(!accessible_by_others(0o100_600));
+        assert!(!accessible_by_others(0o100_400));
+        assert!(accessible_by_others(0o100_640));
+        assert!(accessible_by_others(0o100_604));
+        // Write-only access for group or others is flagged too: whoever
+        // can write the key can replace it.
+        assert!(accessible_by_others(0o100_620));
+        assert!(accessible_by_others(0o100_602));
     }
 }

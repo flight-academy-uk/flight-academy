@@ -131,7 +131,7 @@ The same commands work with Podman: set `DOCKER_HOST` to the Podman socket for t
 
 ### Running the server locally
 
-`serve` needs a database and a key file for the keyed hashes written to audit rows: at least 32 random bytes, readable only by you, kept outside the repository and stable across restarts. `serve` warns if group or others can read it.
+`serve` needs a database and a key file for the keyed hashes written to audit rows: at least 32 random bytes, readable only by you, kept outside the repository and stable across restarts. `serve` warns if group or others can read or write it.
 
 ```bash
 docker compose -f docker-compose.dev.yml up -d
