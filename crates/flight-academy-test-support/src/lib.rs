@@ -8,8 +8,13 @@
 //!   Rust does not drop statics at exit, so nothing stops it when the
 //!   binary ends. Instead each container is labelled with the owning
 //!   process and boot, and every binary removes containers whose owner has
-//!   gone before starting its own (see [`remove_orphaned_containers`]). Its
+//!   gone before starting its own (see `remove_orphaned_containers`). Its
 //!   data directory is a tmpfs, so no volume outlives it on disk.
+//! - Ownership is judged through this host's `/proc`. Test runs that share
+//!   one container engine from different PID namespaces (toolbox,
+//!   distrobox, a containerised CI runner) cannot see each other's
+//!   processes, so each would remove the other's containers. Run them
+//!   against separate engines.
 //! - **Fresh database per test**, created inside the shared container with
 //!   a UUID-suffixed name. Migrations applied automatically.
 //! - The pattern sidesteps `sqlx::test`'s implicit transaction-rollback,
@@ -155,7 +160,7 @@ async fn admin_dsn() -> String {
 /// migrations, and return a `Db` handle. Each call yields an isolated
 /// database — tests do not see each other's rows.
 ///
-/// The CREATE DATABASE + migration phase holds [`MIGRATE_LOCK`] to
+/// The CREATE DATABASE + migration phase holds `MIGRATE_LOCK` to
 /// serialise across parallel tests. This is needed because roles
 /// (`app_migrator`, `app_api`) are cluster-global in PostgreSQL, and the
 /// init migration's `IF NOT EXISTS` check is not atomic with the
@@ -268,6 +273,7 @@ pub async fn seed_tenant_audit_events(db: &Db, tenant_id: TenantId, count: usize
 #[cfg(test)]
 mod tests {
     use super::*;
+    use testcontainers_modules::testcontainers::bollard::models::MountPointTypeEnum;
 
     fn labels(pairs: &[(&str, &str)]) -> HashMap<String, String> {
         pairs
@@ -298,6 +304,33 @@ mod tests {
         let own = std::process::id().to_string();
         let l = labels(&[(OWNER_PID_LABEL, &own), (OWNER_BOOT_LABEL, "earlier-boot")]);
         assert!(!owner_is_running(&l, BOOT));
+    }
+
+    /// The leak this module guards against is an anonymous volume per
+    /// test binary, so check the running container itself: no mount of
+    /// type `volume`, and labelled with this process as its owner. A new
+    /// image tag that moved the data directory would leave the tmpfs in
+    /// place but bring a volume back, which this catches.
+    #[tokio::test]
+    async fn the_shared_container_has_no_volume_and_names_its_owner() {
+        let id = container().await.id().to_owned();
+        let docker = Docker::connect_with_defaults().expect("container engine");
+        let inspect = docker
+            .inspect_container(&id, None)
+            .await
+            .expect("inspect test container");
+        let volumes: Vec<_> = inspect
+            .mounts
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|m| m.typ == Some(MountPointTypeEnum::VOLUME))
+            .collect();
+        assert!(volumes.is_empty(), "volume mounts: {volumes:?}");
+        let labels = inspect.config.and_then(|c| c.labels).unwrap_or_default();
+        assert_eq!(
+            labels.get(OWNER_PID_LABEL).map(String::as_str),
+            Some(std::process::id().to_string().as_str())
+        );
     }
 
     #[test]

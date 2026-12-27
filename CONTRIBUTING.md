@@ -123,10 +123,11 @@ scripts/check-all.sh                                 # mirrors the CI quality ga
 Each integration-test binary starts one PostgreSQL container, with its data in memory (tmpfs) rather than a volume. The container outlives its binary; the next test binary to start removes any test container whose process has exited, so at most the last run's containers remain. To remove those as well:
 
 ```bash
-docker rm -f $(docker ps -aq --filter label=flight-academy.test-support.owner-pid)
+ids=$(docker ps -aq --filter label=flight-academy.test-support.owner-pid)
+[ -n "$ids" ] && docker rm -f $ids
 ```
 
-The same commands work with Podman: set `DOCKER_HOST` to the Podman socket for the tests, and use `podman` in place of `docker`.
+The same commands work with Podman: set `DOCKER_HOST` to the Podman socket for the tests, and use `podman` in place of `docker`. Test runs that share one container engine from different PID namespaces (toolbox, distrobox, a containerised CI runner) cannot see each other's processes and would remove each other's containers; give each its own engine.
 
 ### Running the server locally
 
