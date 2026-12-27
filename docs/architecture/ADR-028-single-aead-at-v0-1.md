@@ -6,7 +6,7 @@
 | **Date** | 2026-12-27 |
 | **Deciders** | @ICreateThunder |
 | **Tags** | crypto, encryption, aead, supply-chain |
-| **Supersedes** | (none - refines [ADR-022 §A](ADR-022-pluggable-aead.md), [§C](ADR-022-pluggable-aead.md), [§D](ADR-022-pluggable-aead.md), [§E](ADR-022-pluggable-aead.md), [§G](ADR-022-pluggable-aead.md), its Consequences and Notes; the random source named in [ADR-023 §C](ADR-023-dek-lifecycle-rotation.md); and the AEAD wording of [ADR-001 §D](ADR-001-platform.md)) |
+| **Supersedes** | (none - refines [ADR-022 §A](ADR-022-pluggable-aead.md), [§C](ADR-022-pluggable-aead.md), [§D](ADR-022-pluggable-aead.md), [§E](ADR-022-pluggable-aead.md), [§G](ADR-022-pluggable-aead.md), its Consequences and Notes; the dual-version rule for AAD changes in [ADR-023 §B](ADR-023-dek-lifecycle-rotation.md), once, and the random source named in [ADR-023 §C](ADR-023-dek-lifecycle-rotation.md); and the AEAD wording of [ADR-001 §D](ADR-001-platform.md)) |
 
 ## Context
 
@@ -14,7 +14,7 @@
 
 As of 2026-12-27:
 
-- No application code calls the store crate; no ciphertext exists under any algorithm, in any deployment.
+- No application code calls the store crate's field encryption, and no data-column ciphertext exists under any algorithm, in any deployment. The database crate uses the store to wrap DEKs; any wrapped DEK uses `0x01` with the [ADR-023 §C](ADR-023-dek-lifecycle-rotation.md) wrap AAD, which this ADR leaves unchanged.
 - The three cipher implementations are near-identical files; `aead/gcm.rs` and `aead/gcm_siv.rs` differ only in type names.
 - Agility is carried by the algorithm-ID byte in the envelope and the `AeadCipher` trait ([ADR-022 §B](ADR-022-pluggable-aead.md), [§D](ADR-022-pluggable-aead.md)), not by the number of implementations shipped.
 - The next major line of the RustCrypto AEAD crates (`aead` 0.6, `aes-gcm-siv` 0.12) builds on `rand_core` 0.10, which no longer provides `OsRng`; the operating system's generator is reached through `getrandom` 0.4. [ADR-022 §G](ADR-022-pluggable-aead.md) and [ADR-023 §C](ADR-023-dek-lifecycle-rotation.md) name `rand_core::OsRng`.
@@ -76,7 +76,7 @@ envelope_version (1) || algo_id (1) || dek_version (4, big-endian) || nonce_len 
 || len(column_name) (4, big-endian) || column_name (UTF-8)
 ```
 
-Each field carries its byte length, so no two different `(record_kind, record_id, column_name)` triples encode to the same bytes, whatever characters the values contain. The envelope version stays `0x02`: no ciphertext exists under any earlier encoding.
+Each field carries its byte length, so no two different `(record_kind, record_id, column_name)` triples encode to the same bytes, whatever characters the values contain. The envelope version stays `0x02`. [ADR-023 §B](ADR-023-dek-lifecycle-rotation.md) expects a change of AAD shape to bump the envelope version and keep reading the old one; that rule is set aside for this change only, because no data-column ciphertext exists under the earlier encoding. A later AAD change follows ADR-023 §B.
 
 The key-wrap AAD of [ADR-023 §C](ADR-023-dek-lifecycle-rotation.md) is unchanged. Its only variable-length field, `record_kind`, sits between fixed-length parts, so it already decodes one way. Its `"dek-wrap:"` prefix still keeps a wrapped DEK from being accepted as a data ciphertext, whose AAD starts with the envelope version byte.
 
@@ -110,14 +110,16 @@ Refines [ADR-022 §G](ADR-022-pluggable-aead.md) and the random source named in 
 
 ### Neutral
 
-- The envelope format and the key-wrap format and AAD ([ADR-022 §B](ADR-022-pluggable-aead.md), [ADR-023](ADR-023-dek-lifecycle-rotation.md)) are unchanged. The data AAD keeps the same fields in a length-prefixed encoding (§E); no ciphertext exists under the old one.
+- The envelope format and the key-wrap format and AAD ([ADR-022 §B](ADR-022-pluggable-aead.md), [ADR-023](ADR-023-dek-lifecycle-rotation.md)) are unchanged. The data AAD keeps the same fields in a length-prefixed encoding (§E); no data-column ciphertext exists under the old one.
 - [ADR-001 §D](ADR-001-platform.md)'s original AES-256-GCM choice now reads as a reserved ID, not a shipped algorithm.
 
 ## Alternatives considered
 
 ### Alternative - keep all three, as in ADR-022
 
-Rejected: two implementations with no callers and no ciphertexts, each a dependency to keep current, and one of them (AES-256-GCM) weaker against nonce reuse than the default.
+Rejected: two implementations with no callers and no data ciphertexts, each a dependency to keep current, and one of them (AES-256-GCM) weaker against nonce reuse than the default.
+
+This reverses ADR-022's headline decision and the alternative it rejected ("Stay with AES-256-GCM only"), not one section. ADR-022 named the condition for doing so: "only if the supply-chain cost of three impls vs one proved load-bearing in practice". That condition is now met. Moving to `aead` 0.6 and `rand_core` 0.10 would have to be done three times, for two ciphers nothing calls; the measurements above show ChaCha20-Poly1305's advantage at field sizes is microseconds, and only without AES instructions. ADR-022's agility argument is kept: the algorithm-ID byte, the reserved IDs and the trait remain, and §C and §D say how a second algorithm returns. Accepted ADRs are not edited, so the reversal is recorded here.
 
 ### Alternative - ship GCM-SIV and ChaCha20-Poly1305
 
@@ -133,6 +135,7 @@ Rejected: neither is nonce-misuse-resistant, and both are slower than GCM-SIV on
 
 - [ADR-001 §D](ADR-001-platform.md) - envelope encryption.
 - [ADR-022 §A/§B/§C/§D/§E/§F/§G](ADR-022-pluggable-aead.md) - refined here.
+- [ADR-023 §B](ADR-023-dek-lifecycle-rotation.md) - envelope version rule, set aside once by §E.
 - [ADR-023 §C](ADR-023-dek-lifecycle-rotation.md) - DEK wrapping, also GCM-SIV; its wrap AAD is unchanged and its random source is refined by §G.
 
 ### External documentation
