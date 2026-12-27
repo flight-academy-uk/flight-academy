@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Run typos (spell check), cargo fmt --check, cargo clippy -D warnings, and
-# ShellCheck against the public scripts. Mirrors what CI runs so contributors
+# Run typos (spell check), cargo fmt --check, cargo clippy -D warnings,
+# cargo doc with warnings denied, and ShellCheck against the public scripts. Mirrors what CI runs so contributors
 # can catch issues before opening a PR.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -14,4 +14,6 @@ echo "=== typos ==="; typos
 echo "=== cargo fmt --check ==="; cargo fmt --check
 echo "=== cargo clippy --workspace --all-targets -- -D warnings ==="
 cargo clippy --workspace --all-targets -- -D warnings
+echo "=== cargo doc --workspace --no-deps (warnings denied) ==="
+RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
 echo "=== shellcheck scripts/*.sh ==="; shellcheck scripts/*.sh

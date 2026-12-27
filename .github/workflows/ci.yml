@@ -100,6 +100,29 @@ jobs:
       - name: cargo clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
 
+      - name: cargo doc
+        # Broken or private intra-doc links fail here rather than piling up
+        # as warnings nobody reads.
+        env:
+          RUSTDOCFLAGS: -D warnings
+        run: cargo doc --workspace --no-deps
+
+  internal-labels:
+    name: Internal labels
+    # Tracked files must not carry internal planning labels (delivery-slice
+    # names, work-item codes, private note names or links, personal paths).
+    # Applied migrations and frozen ADRs are skipped; see the script header.
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Internal labels
+        run: scripts/check-internal-labels.sh
+
   adr-status:
     name: ADR status
     # Accepted ADRs are not rewritten (docs/architecture/README.md): only a
