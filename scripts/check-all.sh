@@ -5,6 +5,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 ./check-adr-refs.sh
 ./check-adr-immutable.sh
+./check-internal-labels.sh
 ./check-supply-chain.sh
 ./check-code-quality.sh
 ./check-workflows.sh

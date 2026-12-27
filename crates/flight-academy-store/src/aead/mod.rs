@@ -268,9 +268,8 @@ impl Envelope {
 
         if version == 0x01 {
             // Hard cut per ADR-023 §B — pre-dek_version envelopes are not
-            // readable. No production data exists under 0x01; surfacing
-            // this distinctly aids debugging during the C2a→C2b transition
-            // window.
+            // readable. No production data exists under 0x01; a distinct
+            // error makes an old envelope easy to recognise.
             return Err(StoreError::Envelope {
                 reason: "legacy envelope format 0x01 — pre-ADR-023 envelopes are not readable",
             });

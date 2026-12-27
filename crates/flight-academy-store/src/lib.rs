@@ -12,9 +12,9 @@
 //!    an [`InMemoryKeyProvider`] backing unit tests. Manages the
 //!    lifecycle of wrapped DEKs per `(controller, record_kind, version)`
 //!    triple — generation, active resolution, version-specific reads,
-//!    rotation, and crypto-shredding. The sqlx-backed production impl
-//!    reading `tenant_dek_wrappings` / `user_dek_wrappings` tables
-//!    ships in C2b.3.
+//!    rotation, and crypto-shredding. The sqlx-backed production impl,
+//!    `SqlxKeyProvider`, lives in `flight-academy-db` and reads
+//!    `tenant_dek_wrappings`.
 //! 3. [`encrypted`] — [`EncryptedString`] and [`EncryptedJson<T>`]
 //!    wrappers present plaintext at the API boundary and ciphertext at
 //!    the wire/disk boundary.

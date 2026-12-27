@@ -2,8 +2,8 @@
 //! and writes the `tenant_dek_wrappings` table introduced by migration
 //! `20260620120000_tenant_dek_wrappings.sql`.
 //!
-//! Scope at v0.1: tenant controllers only. `user_dek_wrappings` lands
-//! with the `users` table in Slice D auth; until then, the impl returns
+//! Scope at v0.1: tenant controllers only. `user_dek_wrappings` is added
+//! with the `users` table; until then, the impl returns
 //! [`StoreError::UnsupportedController`] for [`ControllerId::User`].
 //! This is captured by ADR-023 §A's deferral note — the cross-controller
 //! isolation invariant holds trivially while no user-level encrypted
@@ -54,7 +54,7 @@ impl SqlxKeyProvider {
         match controller {
             ControllerId::Tenant(uuid) => Ok(uuid),
             ControllerId::User(_) => Err(StoreError::UnsupportedController {
-                reason: "user_dek_wrappings — users table lands in Slice D auth",
+                reason: "user controllers need the users table, which does not exist yet",
             }),
         }
     }

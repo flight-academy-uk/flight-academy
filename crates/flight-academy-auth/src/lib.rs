@@ -1,6 +1,7 @@
 //! flight-academy-auth — ABAC primitives per ADR-001 §C and ADR-010 §B.
 //!
-//! Walking-skeleton scope (WS#4): types + one concrete policy. Passwordless
+//! Current scope: the subject, resource and policy types, and the tenant
+//! policies. Passwordless
 //! sessions (ADR-001 §F), WebAuthn / magic-link / push (ADR-013), and the
 //! richer role/attribute taxonomies land alongside the subsystems that
 //! need them.

@@ -1,4 +1,4 @@
-# Local dev stack — Postgres only at WS#3. MinIO + other services land
+# Local dev stack: Postgres only for now. MinIO and other services are added
 # alongside the subsystems that need them. Loopback-only port binding per
 # ADR-004 §F (secure-by-default — the dev container's network namespace is
 # not the security boundary on a multi-user dev host).

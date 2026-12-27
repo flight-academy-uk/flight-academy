@@ -2,7 +2,7 @@
 
 Open-source platform for UK aviation — flight schools, maintenance organisations, airfields.
 
-> **Status:** pre-alpha. ADRs accepted; the walking skeleton, first tenant-scoped read/write API, hash-chained audit trail, baseline security headers, and the web design system have shipped to `main`. First end-user-facing feature lands when passwordless auth is wired.
+> **Status:** pre-alpha. ADRs accepted; a first tenant-scoped read/write API, hash-chained audit trail, baseline security headers, and the web design system have shipped to `main`. First end-user-facing feature lands when passwordless auth is wired.
 
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](https://www.gnu.org/licenses/agpl-3.0)
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/flight-academy-uk/flight-academy/badge)](https://scorecard.dev/viewer/?uri=github.com/flight-academy-uk/flight-academy)

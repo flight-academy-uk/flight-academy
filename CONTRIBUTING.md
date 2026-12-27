@@ -77,7 +77,7 @@ Breaking changes: append `!` after type/scope and include `BREAKING CHANGE:` in 
    - [ ] DCO sign-off on every commit
    - [ ] Commits are signed
    - [ ] Tests added or updated
-   - [ ] Rust: `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`, `cargo deny check` pass — or run `scripts/check-all.sh` to invoke them in one pass alongside `cargo audit`, `gitleaks`, `typos`, `shellcheck`, and `actionlint`
+   - [ ] Rust: `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`, `cargo deny check` pass, or run `scripts/check-all.sh` to invoke them in one pass alongside `cargo audit`, `gitleaks`, `typos`, `shellcheck`, `actionlint`, `cargo doc` with warnings denied, the ADR status check, and the internal-labels check (comments and docs describe the code and decisions, not internal plan names, work-item codes or private notes)
    - [ ] Web: `cargo build` triggers Tailwind compile via `apps/api/build.rs`; CI enforces the < 20KB gzipped CSS budget per [ADR-020](docs/architecture/ADR-020-mash-frontend-architecture.md) §N step 4. Self-host single-binary variant builds with `cargo build --release -p flight-academy-api --features embedded-static`
    - [ ] Mobile: `flutter analyze`, `flutter test` pass (when touched, once `apps/mobile` lands)
    - [ ] User-facing changes documented (CHANGELOG `[Unreleased]`)
@@ -131,7 +131,7 @@ The same commands work with Podman: set `DOCKER_HOST` to the Podman socket for t
 
 ### Running the server locally
 
-`serve` needs a database and a key file for the keyed hashes written to audit rows: at least 32 random bytes, readable only by you, kept outside the repository and stable across restarts. `serve` warns if group or others can read it.
+`serve` needs a database and a key file for the keyed hashes written to audit rows: at least 32 random bytes, readable only by you, kept outside the repository and stable across restarts. `serve` warns if group or others can read or write it.
 
 ```bash
 docker compose -f docker-compose.dev.yml up -d

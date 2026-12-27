@@ -1,7 +1,7 @@
 # cargo-deny configuration — supply-chain gate for the Flight Academy workspace.
 #
-# Runs locally via `scripts/check-supply-chain.sh` and in CI (when the
-# Rust workflow lands per walking-skeleton commit #5). Catches what
+# Runs locally via `scripts/check-supply-chain.sh` and in the CI Lint job.
+# Catches what
 # `cargo audit` does plus license drift, duplicate versions, untrusted
 # sources, and (when ADR-017 implementation lands) banned types outside
 # the integrations crate.

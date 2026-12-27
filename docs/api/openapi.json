@@ -248,7 +248,7 @@
     },
     "/api/v1/tenants/{tenant}/audit-events/count": {
       "get": {
-        "summary": "Tenant-scoped audit-event count — the walking-skeleton round-trip that\nproves ABAC + RLS end to end. The slug resolves only to the caller's own\ntenant (any other slug is `404`), the policy then checks the caller is a\nmember, and `Db::begin_tenant` runs the count as `app_api` with\n`app.current_tenant` set, so RLS on `audit_events` filters the rows.",
+        "summary": "Tenant-scoped audit-event count, the round trip that exercises ABAC and\nRLS end to end. The slug resolves only to the caller's own\ntenant (any other slug is `404`), the policy then checks the caller is a\nmember, and `Db::begin_tenant` runs the count as `app_api` with\n`app.current_tenant` set, so RLS on `audit_events` filters the rows.",
         "description": "Real audit-event browsing belongs in the staff plane (`apps/admin`,\nADR-010 §I); this counts rows without exposing audit content.",
         "operationId": "audit_event_count",
         "parameters": [

@@ -41,8 +41,8 @@ subtle = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 
-# Error handling per feedback_error_style — derive_more From impls + ?
-# operator throughout, no scattered map_err.
+# Error handling follows the pattern ADR-005 §C sets for the workspace:
+# derive_more From impls and the ? operator, no scattered map_err.
 derive_more = { workspace = true, features = ["from", "display"] }
 
 # UUID for controller identity per ADR-012 §A (tenant_id / user_id).

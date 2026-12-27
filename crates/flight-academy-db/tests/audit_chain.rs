@@ -70,7 +70,7 @@ async fn rederiving_payload_hash_matches_stored_value() {
         .unwrap();
 
     // Re-derive the payload_hash from the persisted constituent fields.
-    // Mirrors the path the periodic verifier will take per ADR-004 §H.
+    // Mirrors the path the periodic verifier will take per ADR-004 §D.
     let derived = flight_academy_db::audit::payload_hash(
         written.occurred_at,
         "member",
