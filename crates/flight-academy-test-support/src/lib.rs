@@ -168,8 +168,17 @@ async fn admin_dsn() -> String {
 /// rest fail with a duplicate-key violation. Tests run their bodies in
 /// parallel once `fresh_db` returns.
 pub async fn fresh_db() -> Db {
-    let _guard = MIGRATE_LOCK.lock().await;
+    let (db, _guard) = empty_db().await;
+    db.migrate().await.expect("run migrations");
+    db
+}
 
+/// A new, empty database (no migrations applied) on the shared
+/// container, connected as the superuser, with `MIGRATE_LOCK` held.
+/// Hold the guard while migrating; drop it once migrations are done.
+/// For tests that need a database in a state other than fully migrated.
+pub async fn empty_db() -> (Db, tokio::sync::MutexGuard<'static, ()>) {
+    let guard = MIGRATE_LOCK.lock().await;
     let admin = admin_dsn().await;
     let admin_pool = PgPool::connect(&admin).await.expect("connect to admin DB");
 
@@ -194,11 +203,7 @@ pub async fn fresh_db() -> Db {
     let pool = PgPool::connect(&test_dsn)
         .await
         .expect("connect to test DB");
-    flight_academy_db::migrator()
-        .run(&pool)
-        .await
-        .expect("run migrations");
-    Db::from_pool(pool)
+    (Db::from_pool(pool), guard)
 }
 
 /// Seed a tenant row and return the resulting Tenant. Uses the connecting

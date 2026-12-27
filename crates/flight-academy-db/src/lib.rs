@@ -44,6 +44,77 @@ pub fn migrator() -> sqlx::migrate::Migrator {
     sqlx::migrate!("./migrations")
 }
 
+/// Runs before migrations on an administrative connection; see
+/// [`Db::migrate`]. Safe to repeat.
+///
+/// - Creates `app_migrator` and `app_api` if missing (`NOLOGIN`; the
+///   operator attaches login separately).
+/// - Creates the `pgcrypto` extension, which the first migration needs,
+///   so `app_migrator` needs no database-level privilege.
+/// - Makes `app_migrator` the owner of schema `public` and of every
+///   relation and routine in it that has another owner, other than
+///   extension members. Indexes and sequences owned by a column follow
+///   their table.
+///
+/// Does nothing when the session is already `app_migrator`.
+async fn bootstrap(conn: &mut sqlx::PgConnection) -> Result<()> {
+    sqlx::query!(
+        r#"DO $bootstrap$
+DECLARE
+    obj record;
+BEGIN
+    IF current_user = 'app_migrator' THEN
+        RETURN;
+    END IF;
+
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'app_migrator') THEN
+        CREATE ROLE app_migrator NOLOGIN;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'app_api') THEN
+        CREATE ROLE app_api NOLOGIN;
+    END IF;
+
+    CREATE EXTENSION IF NOT EXISTS pgcrypto;
+
+    ALTER SCHEMA public OWNER TO app_migrator;
+
+    FOR obj IN
+        SELECT c.oid::regclass AS name
+          FROM pg_class c
+         WHERE c.relnamespace = 'public'::regnamespace
+           AND c.relkind IN ('r', 'p', 'v', 'm', 'S', 'f')
+           AND c.relowner <> 'app_migrator'::regrole
+           AND NOT EXISTS (
+               SELECT 1 FROM pg_depend d
+                WHERE d.classid = 'pg_class'::regclass
+                  AND d.objid = c.oid
+                  AND (d.deptype = 'e'
+                       OR (c.relkind = 'S' AND d.deptype IN ('a', 'i'))))
+    LOOP
+        EXECUTE format('ALTER TABLE %s OWNER TO app_migrator', obj.name);
+    END LOOP;
+
+    FOR obj IN
+        SELECT p.oid::regprocedure AS name
+          FROM pg_proc p
+         WHERE p.pronamespace = 'public'::regnamespace
+           AND p.proowner <> 'app_migrator'::regrole
+           AND NOT EXISTS (
+               SELECT 1 FROM pg_depend d
+                WHERE d.classid = 'pg_proc'::regclass
+                  AND d.objid = p.oid
+                  AND d.deptype = 'e')
+    LOOP
+        EXECUTE format('ALTER ROUTINE %s OWNER TO app_migrator', obj.name);
+    END LOOP;
+END
+$bootstrap$;"#
+    )
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
 /// Connection pool handle. Constructed via [`Db::connect`], drives
 /// migrations via [`Db::migrate`], and runs every query the application
 /// issues as one of its methods. The raw pool is reachable only by tests,
@@ -118,11 +189,30 @@ impl Db {
     }
 
     /// Apply all pending migrations from the embedded set
-    /// (`crates/flight-academy-db/migrations/`). Idempotent: the
-    /// `_sqlx_migrations` table records what has been applied; this is a
-    /// no-op when the database is already at the latest version.
+    /// (`crates/flight-academy-db/migrations/`) as `app_migrator`, so
+    /// that role owns every object the migrations create (ADR-002 §F).
+    /// Idempotent: the `_sqlx_migrations` table records what has been
+    /// applied; this is a no-op when the database is already at the
+    /// latest version.
+    ///
+    /// The connecting role may be `app_migrator` itself, or an
+    /// administrative role that can create roles and `SET ROLE
+    /// app_migrator`. An administrative connection first runs
+    /// `bootstrap`, which creates the roles if missing and hands the
+    /// schema and anything a previous migration left with another owner
+    /// to `app_migrator`; a connection as `app_migrator` skips it. A new
+    /// database is therefore first migrated through an administrative
+    /// connection.
+    ///
+    /// The connection is detached from the pool so the role switch can
+    /// never reach a later query.
     pub async fn migrate(&self) -> Result<()> {
-        migrator().run(&self.pool).await?;
+        let mut conn = self.pool.acquire().await?.detach();
+        bootstrap(&mut conn).await?;
+        sqlx::query!("SET ROLE app_migrator")
+            .execute(&mut conn)
+            .await?;
+        migrator().run(&mut conn).await?;
         Ok(())
     }
 

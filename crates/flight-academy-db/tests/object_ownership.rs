@@ -1,0 +1,125 @@
+//! `app_migrator` owns the schema and every object the migrations
+//! create, and is an ordinary role (ADR-002 §F).
+
+#![allow(clippy::disallowed_methods)] // Test code: runtime SQL for per-test databases, seeding and catalogue checks.
+
+use flight_academy_db::{Db, migrator};
+use flight_academy_test_support::{empty_db, fresh_db, seed_tenant, seed_tenant_audit_events};
+
+/// Relations and routines in `public` owned by anyone but
+/// `app_migrator`, other than extension members (`pgcrypto`). Empty when
+/// ownership is as intended.
+async fn objects_not_owned_by_app_migrator(db: &Db) -> Vec<String> {
+    sqlx::query_scalar::<_, String>(
+        "SELECT c.oid::regclass::text || ' (' || pg_get_userbyid(c.relowner) || ')'
+           FROM pg_class c
+          WHERE c.relnamespace = 'public'::regnamespace
+            AND c.relkind IN ('r', 'p', 'v', 'm', 'S', 'f', 'i', 'I')
+            AND c.relowner <> 'app_migrator'::regrole
+            AND NOT EXISTS (SELECT 1 FROM pg_depend d
+                             WHERE d.classid = 'pg_class'::regclass
+                               AND d.objid = c.oid AND d.deptype = 'e')
+         UNION ALL
+         SELECT p.oid::regprocedure::text || ' (' || pg_get_userbyid(p.proowner) || ')'
+           FROM pg_proc p
+          WHERE p.pronamespace = 'public'::regnamespace
+            AND p.proowner <> 'app_migrator'::regrole
+            AND NOT EXISTS (SELECT 1 FROM pg_depend d
+                             WHERE d.classid = 'pg_proc'::regclass
+                               AND d.objid = p.oid AND d.deptype = 'e')
+         UNION ALL
+         SELECT 'schema public (' || pg_get_userbyid(n.nspowner) || ')'
+           FROM pg_namespace n
+          WHERE n.nspname = 'public' AND n.nspowner <> 'app_migrator'::regrole
+         ORDER BY 1",
+    )
+    .fetch_all(db.pool())
+    .await
+    .expect("list owners")
+}
+
+async fn object_count(db: &Db) -> i64 {
+    sqlx::query_scalar(
+        "SELECT (SELECT count(*) FROM pg_class
+                  WHERE relnamespace = 'public'::regnamespace
+                    AND relkind IN ('r', 'p'))
+              + (SELECT count(*) FROM pg_proc
+                  WHERE pronamespace = 'public'::regnamespace
+                    AND proowner = 'app_migrator'::regrole)",
+    )
+    .fetch_one(db.pool())
+    .await
+    .expect("count objects")
+}
+
+#[tokio::test]
+async fn migrations_leave_every_object_owned_by_app_migrator() {
+    let db = fresh_db().await;
+    let others = objects_not_owned_by_app_migrator(&db).await;
+    assert!(others.is_empty(), "objects with another owner: {others:?}");
+    // Guard against the query matching nothing at all.
+    assert!(object_count(&db).await > 20);
+}
+
+#[tokio::test]
+async fn app_migrator_is_an_ordinary_role() {
+    let db = fresh_db().await;
+    let (superuser, bypass_rls, create_role, create_db): (bool, bool, bool, bool) = sqlx::query_as(
+        "SELECT rolsuper, rolbypassrls, rolcreaterole, rolcreatedb
+               FROM pg_roles WHERE rolname = 'app_migrator'",
+    )
+    .fetch_one(db.pool())
+    .await
+    .expect("read app_migrator");
+    assert!(!superuser && !bypass_rls && !create_role && !create_db);
+}
+
+/// A database migrated before ownership moved (every object owned by the
+/// connecting superuser) and holding rows is handed over on the next
+/// `migrate`, with its rows intact and audit writes still working.
+#[tokio::test]
+async fn migrating_an_existing_database_hands_its_objects_to_app_migrator() {
+    let (db, guard) = empty_db().await;
+    migrator()
+        .run(db.pool())
+        .await
+        .expect("migrate as the superuser");
+    drop(guard);
+
+    let before = objects_not_owned_by_app_migrator(&db).await;
+    assert!(
+        before.iter().any(|o| o.starts_with("audit_events ")),
+        "setup should leave audit_events with the superuser: {before:?}"
+    );
+
+    let tenant = seed_tenant(&db, "existing-academy", "Existing Academy", "ato").await;
+    seed_tenant_audit_events(&db, tenant.id, 3).await;
+    let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM audit_events")
+        .fetch_one(db.pool())
+        .await
+        .unwrap();
+
+    db.migrate().await.expect("migrate hands ownership over");
+
+    let after = objects_not_owned_by_app_migrator(&db).await;
+    assert!(after.is_empty(), "objects with another owner: {after:?}");
+    let rows_after: i64 = sqlx::query_scalar("SELECT count(*) FROM audit_events")
+        .fetch_one(db.pool())
+        .await
+        .unwrap();
+    assert_eq!(rows, rows_after);
+
+    seed_tenant_audit_events(&db, tenant.id, 1).await;
+    let seq: i64 = sqlx::query_scalar(
+        "SELECT seq FROM audit_chain_heads WHERE chain_kind = 'tenant' AND chain_id = $1",
+    )
+    .bind(tenant.id)
+    .fetch_one(db.pool())
+    .await
+    .unwrap();
+    assert_eq!(seq, 4, "the chain continues after the handover");
+
+    // A second run changes nothing.
+    db.migrate().await.expect("migrate again");
+    assert!(objects_not_owned_by_app_migrator(&db).await.is_empty());
+}
