@@ -1,7 +1,7 @@
 //! Maud templates for the home / landing surface.
 //!
 //! Pure render functions — no `axum`, no HTTP types. Each function takes
-//! its props as arguments and returns [`maud::Markup`]. Unit-testable
+//! its props as arguments and returns [`maud::Html`]. Unit-testable
 //! without HTTP machinery; reusable across full-page and HTMX-fragment
 //! handlers when those land.
 //!
@@ -13,7 +13,7 @@
 //! - Tailwind class strings live in the template; the controller never
 //!   sees CSS class names.
 
-use maud::{DOCTYPE, Markup, html};
+use maud::{DOCTYPE, Html, html};
 
 use crate::assets;
 
@@ -29,7 +29,7 @@ use crate::assets;
 /// expressions on this page yet — when they land they will resolve to
 /// registered component names per the CSP-safe Alpine API
 /// (see <https://alpinejs.dev/advanced/csp>).
-pub fn landing() -> Markup {
+pub fn landing() -> Html {
     html! {
         (DOCTYPE)
         html lang="en" {
@@ -99,7 +99,7 @@ pub fn landing() -> Markup {
 /// no `<html>`, no `<head>`, no scripts. Returned as a UTF-8 HTML
 /// document with the same `text/html` MIME so HTMX swaps it directly
 /// per ADR-020 §G.
-pub fn server_id_fragment(id: &str) -> Markup {
+pub fn server_id_fragment(id: &str) -> Html {
     html! {
         span class="text-slate-900" { (id) }
     }

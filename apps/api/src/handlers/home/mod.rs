@@ -2,7 +2,7 @@
 //!
 //! Owns HTTP concerns: routing, the per-surface CSP, response shaping.
 //! Defers rendering to [`view::landing`] and [`view::server_id_fragment`],
-//! which return pure Maud [`maud::Markup`] with no `axum` or HTTP types.
+//! which return pure Maud [`maud::Html`] with no `axum` or HTTP types.
 //! Splitting controller from view is the per-resource pattern
 //! established by ADR-020 §D — `mod.rs` is the controller, `view.rs` is
 //! the template, and the view layer is unit-testable without the router
