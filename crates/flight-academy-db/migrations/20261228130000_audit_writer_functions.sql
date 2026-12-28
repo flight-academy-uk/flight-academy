@@ -25,9 +25,9 @@
 -- (the table owner and roles that bypass row-level security aside). Their
 -- callers need EXECUTE on the functions and nothing on either table.
 --
--- Context. A request transaction sets app.current_user (and
--- app.current_tenant when the subject acts in a tenant) from the
--- authenticated subject. Such a transaction may append only as that
+-- Context. A request transaction sets app.current_user,
+-- app.current_actor_class (member or staff) and, when the subject acts in
+-- a tenant, app.current_tenant, all from the authenticated subject. Such a transaction may append only as that
 -- user: a member to that tenant's chain or the member's own user chain,
 -- staff to their own user chain only (staff actions belong on the
 -- platform chain, ADR-010 §E, which the staff plane will write). A
@@ -123,7 +123,8 @@ LANGUAGE plpgsql VOLATILE SECURITY DEFINER
 SET search_path = pg_catalog, pg_temp
 AS $$
 DECLARE
-    ctx_user uuid := NULLIF(current_setting('app.current_user', true), '')::uuid;
+    ctx_user  uuid := NULLIF(current_setting('app.current_user', true), '')::uuid;
+    ctx_class text := NULLIF(current_setting('app.current_actor_class', true), '');
     head     public.audit_chain_heads%ROWTYPE;
     row_id   uuid := gen_random_uuid();
 BEGIN
@@ -133,11 +134,15 @@ BEGIN
 
     IF NOT public.audit_context_permits(p_chain_kind, p_chain_id)
        OR (ctx_user IS NULL
-           AND (p_actor_class IS DISTINCT FROM 'system' OR p_actor_id IS NOT NULL))
+           AND (ctx_class IS NOT NULL
+                OR p_actor_class IS DISTINCT FROM 'system'
+                OR p_actor_id IS NOT NULL))
        OR (ctx_user IS NOT NULL
-           AND (p_actor_class NOT IN ('member', 'staff')
+           AND (ctx_class IS NULL
+                OR ctx_class NOT IN ('member', 'staff')
+                OR p_actor_class IS DISTINCT FROM ctx_class
                 OR p_actor_id IS DISTINCT FROM ctx_user
-                OR (p_actor_class = 'staff' AND p_chain_kind <> 'user'))) THEN
+                OR (ctx_class = 'staff' AND p_chain_kind <> 'user'))) THEN
         RAISE EXCEPTION 'row is outside the transaction''s audit context'
             USING ERRCODE = 'FA001';
     END IF;

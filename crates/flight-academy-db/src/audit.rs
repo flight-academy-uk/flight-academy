@@ -137,9 +137,10 @@ impl Chain {
 
 /// Who an audited transaction acts for (ADR-004 §D). It decides the
 /// actor fields of every row the transaction appends, and it is set as
-/// transaction-local settings that `audit_append` checks each row
-/// against, so a row written to another tenant's chain, or attributed to
-/// another user, is refused with SQLSTATE `FA001`.
+/// transaction-local settings (user, actor class, tenant) that
+/// `audit_append` checks each row against, so a row written to another
+/// tenant's chain, or attributed to another user or actor class, is
+/// refused with SQLSTATE `FA001`.
 ///
 /// The check catches application mistakes. The settings are written by
 /// the application, so it does not constrain a compromised one; the hash
@@ -176,19 +177,22 @@ impl AuditContext {
         }
     }
 
-    /// The `app.current_user` and `app.current_tenant` values; empty
-    /// means absent.
-    fn settings(self) -> (String, String) {
+    /// The `app.current_user`, `app.current_actor_class` and
+    /// `app.current_tenant` values; empty means absent.
+    fn settings(self) -> (String, &'static str, String) {
         match self {
             Self::Subject {
-                user_id, tenant_id, ..
+                user_id,
+                tenant_id,
+                actor_class,
             } => (
                 user_id.as_uuid().to_string(),
+                actor_class,
                 tenant_id
                     .map(|t| t.as_uuid().to_string())
                     .unwrap_or_default(),
             ),
-            Self::System => (String::new(), String::new()),
+            Self::System => (String::new(), "", String::new()),
         }
     }
 }
@@ -199,11 +203,13 @@ impl AuditContext {
 /// when they begin; a caller that opens its own transaction calls it
 /// before [`append_in_tx`].
 pub async fn set_audit_context(conn: &mut sqlx::PgConnection, ctx: AuditContext) -> Result<()> {
-    let (user, tenant) = ctx.settings();
+    let (user, actor_class, tenant) = ctx.settings();
     sqlx::query!(
         "SELECT set_config('app.current_user', $1, true) AS user_setting,
-                set_config('app.current_tenant', $2, true) AS tenant_setting",
+                set_config('app.current_actor_class', $2, true) AS class_setting,
+                set_config('app.current_tenant', $3, true) AS tenant_setting",
         user,
+        actor_class,
         tenant
     )
     .fetch_one(conn)

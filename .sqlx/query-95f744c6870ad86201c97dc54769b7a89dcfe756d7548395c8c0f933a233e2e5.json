@@ -1,0 +1,39 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT set_config('app.current_user', $1, true) AS user_setting,\n                set_config('app.current_actor_class', $2, true) AS class_setting,\n                set_config('app.current_tenant', $3, true) AS tenant_setting",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "user_setting",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "class_setting",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "tenant_setting",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": [
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "95f744c6870ad86201c97dc54769b7a89dcfe756d7548395c8c0f933a233e2e5"
+}

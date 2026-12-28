@@ -286,6 +286,20 @@ async fn fa001_staff_on_a_tenant_chain() {
     expect_refusal(&s, staff, a, "FA001").await;
 }
 
+/// The actor class is checked against the context, not taken from the
+/// caller: a staff transaction cannot pass itself off as a member to
+/// reach a tenant chain.
+#[tokio::test]
+async fn fa001_a_staff_context_passing_the_member_class() {
+    let s = setup("fa001-staff-as-member").await;
+    let staff = AuditContext::Subject {
+        user_id: s.user,
+        tenant_id: Some(s.tenant),
+        actor_class: "staff",
+    };
+    expect_refusal(&s, staff, s.valid.clone(), "FA001").await;
+}
+
 #[tokio::test]
 async fn staff_may_append_to_their_own_user_chain() {
     let db = fresh_db().await;
