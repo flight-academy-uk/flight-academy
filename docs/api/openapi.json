@@ -333,6 +333,34 @@
           }
         }
       }
+    },
+    "/readyz": {
+      "get": {
+        "summary": "Readiness probe, for the orchestrator inside the cluster; not routed\nat the edge. `200` when the audit partitions cover at least\n[`flight_academy_db::PARTITION_READY_HEADROOM`] ahead without a gap, so\naudited writes are not about to fail for want of a partition; `503`\notherwise, including when the database cannot be read. Every instance\nreads the same partitions, so the threshold is short: shortfalls\nbefore that are reported by `serve`'s daily warning, not by taking\nthe service out of rotation. The `503` body is the\nstandard problem document and does not say why.",
+        "operationId": "readyz",
+        "responses": {
+          "200": {
+            "description": "Ready for traffic",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Not ready",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {

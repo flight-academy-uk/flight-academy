@@ -48,6 +48,7 @@ rust-embed = { workspace = true, optional = true, features = ["debug-embed", "mi
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
+time = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "signal", "time"] }
 tower = { workspace = true }
 tower-http = { workspace = true, features = ["fs", "request-id", "set-header", "timeout", "trace"] }
@@ -61,6 +62,7 @@ zeroize = { workspace = true }
 [dev-dependencies]
 # Known-answer tests for the zstd frame-header parser shared with build.rs.
 zstd = { workspace = true }
+time = { workspace = true, features = ["macros"] }
 sqlx = { workspace = true }
 flight-academy-test-support = { workspace = true }
 futures-util = { workspace = true }

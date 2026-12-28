@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT m[1]::timestamptz AS \"from?\", m[2]::timestamptz AS \"to?\"\n                 FROM pg_inherits i\n                 JOIN pg_class c ON c.oid = i.inhrelid\n                 LEFT JOIN LATERAL regexp_match(\n                          pg_get_expr(c.relpartbound, c.oid),\n                          $$^FOR VALUES FROM \\('([^']+)'\\) TO \\('([^']+)'\\)$$) AS m ON true\n                WHERE i.inhparent = 'audit_events'::regclass",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "from?",
+        "type_info": "Timestamptz",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "to?",
+        "type_info": "Timestamptz",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      null,
+      null
+    ]
+  },
+  "hash": "5ea749f9ed68e9a4bf0cd12d4e492cabb18d81567a96186b8c37cd192c81a14c"
+}

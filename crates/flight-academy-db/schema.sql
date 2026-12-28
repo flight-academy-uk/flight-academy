@@ -38,6 +38,86 @@ COMMENT ON EXTENSION pgcrypto IS 'cryptographic functions';
 
 
 --
+-- Name: audit_ensure_partitions(integer); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.audit_ensure_partitions(months_ahead integer) RETURNS integer
+    LANGUAGE sql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+    SELECT public.audit_ensure_partitions_from(
+        months_ahead,
+        (now() AT TIME ZONE 'UTC')::date
+    );
+$$;
+
+
+--
+-- Name: audit_ensure_partitions_from(integer, date); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.audit_ensure_partitions_from(months_ahead integer, from_month date) RETURNS integer
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    SET lock_timeout TO '2s'
+    AS $$
+DECLARE
+    first_month date;
+    month_start date;
+    partition_name text;
+    created integer := 0;
+BEGIN
+    IF months_ahead IS NULL OR months_ahead < 1 OR months_ahead > 24 THEN
+        RAISE EXCEPTION 'months_ahead must be between 1 and 24, got %', months_ahead;
+    END IF;
+    IF from_month IS NULL THEN
+        RAISE EXCEPTION 'from_month is required';
+    END IF;
+    first_month := date_trunc('month', from_month)::date;
+
+    IF NOT pg_try_advisory_xact_lock(hashtext('public.audit_ensure_partitions')) THEN
+        RAISE NOTICE 'audit partitions are being ensured by another session';
+        RETURN 0;
+    END IF;
+
+    FOR offset_months IN 0..months_ahead LOOP
+        month_start := (first_month + make_interval(months => offset_months))::date;
+        partition_name := format('audit_events_%s', to_char(month_start, 'YYYY_MM'));
+
+        CONTINUE WHEN EXISTS (
+            SELECT 1
+              FROM pg_inherits i
+              JOIN pg_class c ON c.oid = i.inhrelid
+             WHERE i.inhparent = 'public.audit_events'::regclass
+               AND c.relnamespace = 'public'::regnamespace
+               AND c.relname = partition_name
+        );
+        IF to_regclass(format('public.%I', partition_name)) IS NOT NULL THEN
+            RAISE EXCEPTION 'public.% exists but is not a partition of audit_events',
+                partition_name;
+        END IF;
+
+        EXECUTE format(
+            'CREATE TABLE public.%I PARTITION OF public.audit_events
+                 FOR VALUES FROM (%L) TO (%L)',
+            partition_name,
+            month_start::text || ' 00:00:00+00',
+            (month_start + interval '1 month')::date::text || ' 00:00:00+00'
+        );
+        EXECUTE format(
+            'CREATE TRIGGER audit_events_no_truncate
+                 BEFORE TRUNCATE ON public.%I
+                 FOR EACH STATEMENT EXECUTE FUNCTION public.audit_events_immutable()',
+            partition_name
+        );
+        created := created + 1;
+    END LOOP;
+    RETURN created;
+END
+$$;
+
+
+--
 -- Name: audit_events_immutable(); Type: FUNCTION; Schema: public; Owner: -
 --
 

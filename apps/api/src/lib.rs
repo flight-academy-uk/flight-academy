@@ -182,6 +182,7 @@ fn build(config: &AppConfig, with_dev_auth: bool) -> Built {
     // and is the load-bearing baseline per ADR-004 §F / ADR-015 §A.
     let (router, openapi) = OpenApiRouter::with_openapi(ApiDoc::openapi())
         .routes(routes!(handlers::health::healthz))
+        .routes(routes!(handlers::health::readyz))
         .merge(tenant_routes)
         .merge(html_routes)
         .layer(

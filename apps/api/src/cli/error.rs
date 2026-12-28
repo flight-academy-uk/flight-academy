@@ -29,6 +29,12 @@ pub enum Error {
         path: std::path::PathBuf,
         source: std::io::Error,
     },
+    /// After ensuring, audit partitions still do not cover far enough
+    /// ahead without a gap; carries where unbroken coverage ends.
+    #[from(skip)]
+    PartitionsShort {
+        covered_until: time::OffsetDateTime,
+    },
 }
 
 impl core::fmt::Display for Error {
