@@ -454,12 +454,12 @@ pub struct HashInput<'a> {
 /// The inputs must be exactly the values that were inserted.
 pub fn payload_hash(row: &HashInput<'_>, prev_hash: Option<&[u8]>) -> Result<Vec<u8>> {
     // RFC 3339 with UTC offset: a deterministic byte sequence independent
-    // of PostgreSQL locale or session timezone. `expect` not `?`: formatting
-    // a valid OffsetDateTime never fails, so a failure is a code bug.
+    // of PostgreSQL locale or session timezone. A value with no RFC 3339
+    // form (possible in a stored row, never from the writer) is an error,
+    // so a verifier reports it rather than aborting.
     let occurred_at = row
         .occurred_at
-        .format(&time::format_description::well_known::Rfc3339)
-        .expect("OffsetDateTime always RFC 3339 formattable");
+        .format(&time::format_description::well_known::Rfc3339)?;
     let canonical = serde_jcs::to_vec(&CanonicalAuditRow {
         occurred_at,
         actor_class: row.actor_class,
@@ -469,7 +469,8 @@ pub fn payload_hash(row: &HashInput<'_>, prev_hash: Option<&[u8]>) -> Result<Vec
         chain_id: row.chain_id,
         seq: row.seq,
         payload: row.payload,
-    })?;
+    })
+    .map_err(Error::Canonicalise)?;
     // SHA-256(canonical || prev_hash). For a chain's first row prev_hash
     // is NULL and the second update is skipped; NULL is stored distinctly
     // from an empty BYTEA, so the two cannot be confused.
@@ -493,6 +494,18 @@ mod tests {
 
     fn hex(bytes: &[u8]) -> String {
         bytes.iter().map(|b| format!("{b:02x}")).collect()
+    }
+
+    #[test]
+    fn a_timestamp_with_no_rfc_3339_form_is_an_error_not_a_panic() {
+        let payload = serde_json::json!({"k": "v"});
+        let mut row = tenant_row(1, &payload);
+        // An offset with a seconds part has no RFC 3339 form.
+        row.occurred_at = datetime!(2027-01-01 0:00 +00:00:30);
+        assert!(matches!(
+            payload_hash(&row, None),
+            Err(crate::Error::FormatTimestamp(_))
+        ));
     }
 
     fn tenant_row(seq: i64, payload: &serde_json::Value) -> HashInput<'_> {
