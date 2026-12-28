@@ -16,8 +16,9 @@ use crate::{Error, Result};
 /// - it is a superuser, or bypasses row-level security;
 /// - it is a member of `audit_writer` or of `app_migrator`, the owner of
 ///   the schema, and so could act with their privileges;
-/// - it holds INSERT, UPDATE, DELETE or TRUNCATE on `audit_events`, or
-///   any privilege on `audit_chain_heads`;
+/// - it holds INSERT, UPDATE, DELETE or TRUNCATE on `audit_events` or
+///   any of its partitions (table-wide or on any column), or any
+///   privilege on `audit_chain_heads`;
 /// - it cannot execute `audit_lock_tip` and `audit_append`, read
 ///   `audit_events`, or read and update `tenants`.
 ///
@@ -37,8 +38,18 @@ pub async fn verify_runtime_role(conn: &mut sqlx::PgConnection) -> Result<()> {
                  AS "privileged_member!",
              (has_table_privilege(current_user, 'public.audit_events',
                                   'INSERT, UPDATE, DELETE, TRUNCATE')
+              OR has_any_column_privilege(current_user, 'public.audit_events',
+                                  'INSERT, UPDATE')
+              OR EXISTS (SELECT 1 FROM pg_inherits i
+                          WHERE i.inhparent = 'public.audit_events'::regclass
+                            AND (has_table_privilege(current_user, i.inhrelid,
+                                     'INSERT, UPDATE, DELETE, TRUNCATE')
+                                 OR has_any_column_privilege(current_user, i.inhrelid,
+                                     'INSERT, UPDATE')))
               OR has_table_privilege(current_user, 'public.audit_chain_heads',
-                                  'SELECT, INSERT, UPDATE, DELETE, TRUNCATE'))
+                                  'SELECT, INSERT, UPDATE, DELETE, TRUNCATE')
+              OR has_any_column_privilege(current_user, 'public.audit_chain_heads',
+                                  'SELECT, INSERT, UPDATE'))
                  AS "writes_audit_tables!",
              (has_function_privilege(current_user,
                   'public.audit_lock_tip(text, uuid)', 'EXECUTE')

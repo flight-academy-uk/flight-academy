@@ -93,6 +93,51 @@ async fn a_role_that_can_insert_audit_rows_is_refused() {
 }
 
 #[tokio::test]
+async fn a_role_that_can_insert_into_a_partition_is_refused() {
+    let db = fresh_test_db().await;
+    let partition: String = sqlx::query_scalar(
+        "SELECT i.inhrelid::regclass::text FROM pg_inherits i
+          WHERE i.inhparent = 'audit_events'::regclass
+          ORDER BY 1 LIMIT 1",
+    )
+    .fetch_one(db.admin.pool())
+    .await
+    .unwrap();
+    let grant = format!("GRANT INSERT ON {partition} TO {{role}}");
+    let found = problems_of_role(
+        &db.admin,
+        &[
+            "CREATE ROLE {role} NOLOGIN",
+            "GRANT app_api TO {role}",
+            grant.as_str(),
+        ],
+    )
+    .await;
+    assert_eq!(
+        found,
+        vec!["can write audit_events or access audit_chain_heads directly"]
+    );
+}
+
+#[tokio::test]
+async fn a_role_with_a_column_grant_on_audit_events_is_refused() {
+    let db = fresh_test_db().await;
+    let found = problems_of_role(
+        &db.admin,
+        &[
+            "CREATE ROLE {role} NOLOGIN",
+            "GRANT app_api TO {role}",
+            "GRANT INSERT (payload) ON audit_events TO {role}",
+        ],
+    )
+    .await;
+    assert_eq!(
+        found,
+        vec!["can write audit_events or access audit_chain_heads directly"]
+    );
+}
+
+#[tokio::test]
 async fn a_role_with_access_to_chain_heads_is_refused() {
     let db = fresh_test_db().await;
     let found = problems_of_role(
