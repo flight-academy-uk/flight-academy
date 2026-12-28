@@ -333,8 +333,17 @@ fn partition_outcome(
     match (ensured, shortfall) {
         (Err(err), _) if on_error == OnEnsureError::Fail => Err(err.into()),
         // Coverage cannot be confirmed, so the run cannot count as done.
-        (Err(err), Err(_)) | (Ok(_), Err(err)) => Err(err.into()),
-        (_, Ok(Some(covered_until))) => Err(Error::PartitionsShort { covered_until }),
+        (Err(err), Err(read_err)) => {
+            tracing::warn!(err = %read_err, "could not read audit partition coverage");
+            Err(err.into())
+        }
+        (Ok(_), Err(err)) => Err(err.into()),
+        (Err(err), Ok(Some(covered_until))) => {
+            // Keep the run's cause in the log; the error says only what.
+            tracing::warn!(%err, "could not ensure audit partitions");
+            Err(Error::PartitionsShort { covered_until })
+        }
+        (Ok(_), Ok(Some(covered_until))) => Err(Error::PartitionsShort { covered_until }),
         (Err(err), Ok(None)) => {
             tracing::warn!(%err, "could not ensure audit partitions; coverage is still sufficient");
             Ok(0)
