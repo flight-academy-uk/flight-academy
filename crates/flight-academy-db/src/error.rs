@@ -11,6 +11,8 @@ pub type Result<T> = core::result::Result<T, Error>;
 pub enum Error {
     Sqlx(sqlx::Error),
     Migrate(sqlx::migrate::MigrateError),
+    /// An audit row's hash input could not be canonicalised (RFC 8785).
+    Canonicalise(serde_json::Error),
     /// The PostgreSQL server is older than the oldest supported version.
     /// Both values are in `server_version_num` form (180000 is 18.0).
     #[from(skip)]
