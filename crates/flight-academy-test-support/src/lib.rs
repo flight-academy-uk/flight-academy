@@ -27,7 +27,7 @@ use std::collections::{BTreeSet, HashMap};
 
 use flight_academy_auth::{ActorClass, Role, Subject};
 use flight_academy_core::{TenantId, UserId};
-use flight_academy_db::{Db, Tenant};
+use flight_academy_db::{AuditContext, Chain, Db, Tenant};
 use sqlx::PgPool;
 use testcontainers_modules::{
     postgres::Postgres,
@@ -264,10 +264,9 @@ pub fn tenant_admin_subject(tenant_id: TenantId) -> Subject {
 /// something to filter against.
 pub async fn seed_tenant_audit_events(db: &Db, tenant_id: TenantId, count: usize) {
     for i in 0..count {
-        db.write_tenant_audit_event(
-            "system",
-            None,
-            tenant_id,
+        db.write_audit_event(
+            AuditContext::System,
+            Chain::Tenant(tenant_id),
             serde_json::json!({ "seed_index": i }),
         )
         .await

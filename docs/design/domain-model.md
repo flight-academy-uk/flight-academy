@@ -529,7 +529,8 @@ decide.
 | Role | Privileges | Used by |
 | --- | --- | --- |
 | `app_migrator` | DDL + DML on application schema | Migration Job only |
-| `app_api` | DML; **INSERT, SELECT** on `audit_events` only — never UPDATE/DELETE; no DDL | Running API pods (`apps/api`) |
+| `app_api` | DML; **SELECT** on `audit_events` within its transaction's tenant or user context; appends audit rows only by EXECUTE on `audit_lock_tip` and `audit_append`; no DDL | Running API pods (`apps/api`) |
+| `audit_writer` | NOLOGIN. INSERT on `audit_events`; SELECT, INSERT, UPDATE on `audit_chain_heads`; owns `audit_lock_tip` and `audit_append` | Nobody logs in as it; the two functions run with its rights |
 | `app_platform` | DML scoped to platform-plane operations; INSERT, SELECT on `audit_events` (writes to platform chain only); sets `app.actor_class = 'platform'` session GUC; **hosted-only**, not granted on self-host | Staff binary (`apps/admin`, ADR-010 §I) |
 | `app_read_only` | SELECT on application schema | Read replicas, analytics jobs |
 | `app_backup` | SELECT for backup workflows | Backup Job |

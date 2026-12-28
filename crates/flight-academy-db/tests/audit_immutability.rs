@@ -4,16 +4,19 @@
 #![allow(clippy::disallowed_methods)] // Test code: runtime SQL for per-test databases, seeding and catalogue checks.
 
 use flight_academy_core::UserId;
-use flight_academy_db::{Db, migrator};
+use flight_academy_db::{AuditContext, Chain, Db, migrator};
 use flight_academy_test_support::{empty_db, fresh_db, seed_tenant};
 
 /// Write one real audit row and return the name of the partition holding it.
 async fn row_partition(db: &Db) -> String {
     let tenant = seed_tenant(db, "guarded", "Guarded", "ato").await;
-    db.write_tenant_audit_event(
-        "member",
-        Some(UserId::random()),
-        tenant.id,
+    db.write_audit_event(
+        AuditContext::Subject {
+            user_id: UserId::random(),
+            tenant_id: Some(tenant.id),
+            actor_class: "member",
+        },
+        Chain::Tenant(tenant.id),
         serde_json::json!({ "n": 1 }),
     )
     .await

@@ -17,7 +17,7 @@ pub use partitions::{
 };
 mod tenants;
 
-pub use audit::{AuditEvent, Chain};
+pub use audit::{AuditContext, AuditEvent, Chain};
 pub use dek_wrappings::SqlxKeyProvider;
 pub use error::{Error, Result};
 pub use tenants::Tenant;
@@ -117,6 +117,38 @@ $hand_over$;"#
     Ok(())
 }
 
+/// Creates `audit_writer`, the role that owns the audit write functions,
+/// and lets `app_migrator` hand those functions to it; runs on an
+/// administrative connection, because creating roles needs rights
+/// `app_migrator` does not have. Safe to repeat. The role cannot log in,
+/// is not a superuser and does not bypass row-level security; an existing
+/// role with any of those attributes has them removed. A change is
+/// reported as a `NOTICE`.
+async fn ensure_audit_writer_role(conn: &mut sqlx::PgConnection) -> Result<()> {
+    sqlx::query!(
+        r#"DO $audit_writer$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'audit_writer') THEN
+        CREATE ROLE audit_writer NOLOGIN NOSUPERUSER NOBYPASSRLS;
+        RAISE NOTICE 'role audit_writer created';
+    ELSIF EXISTS (SELECT 1 FROM pg_roles
+                   WHERE rolname = 'audit_writer'
+                     AND (rolcanlogin OR rolsuper OR rolbypassrls)) THEN
+        ALTER ROLE audit_writer NOLOGIN NOSUPERUSER NOBYPASSRLS;
+        RAISE NOTICE 'role audit_writer reset to NOLOGIN NOSUPERUSER NOBYPASSRLS';
+    END IF;
+    IF NOT pg_has_role('app_migrator', 'audit_writer', 'MEMBER') THEN
+        GRANT audit_writer TO app_migrator;
+        RAISE NOTICE 'app_migrator granted audit_writer';
+    END IF;
+END
+$audit_writer$;"#
+    )
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
 /// Connection pool handle. Constructed via [`Db::connect`], drives
 /// migrations via [`Db::migrate`], and runs every query the application
 /// issues as one of its methods. The raw pool is reachable only by tests,
@@ -180,14 +212,19 @@ impl Db {
     /// instead of carrying on from the new tip. A wait on the lock counts
     /// towards the pool's `statement_timeout`.
     ///
+    /// `ctx` is set on the transaction (see [`audit::set_audit_context`]),
+    /// and every audit row it appends is checked against it.
+    ///
     /// The transaction runs on the pool's session role, not `begin_tenant`'s
-    /// `app_api`: audit chain writes need it (see the pool-role invariant on
-    /// [`Db::write_tenant_audit_event`]).
-    pub(crate) async fn begin_audited(&self) -> Result<Tx> {
-        Ok(self
+    /// `app_api`: the tenant mutations that run in it need that role (see
+    /// [`audit::verify_pool_role`]).
+    pub(crate) async fn begin_audited(&self, ctx: audit::AuditContext) -> Result<Tx> {
+        let mut tx = self
             .pool
             .begin_with("BEGIN ISOLATION LEVEL READ COMMITTED")
-            .await?)
+            .await?;
+        audit::set_audit_context(&mut tx, ctx).await?;
+        Ok(tx)
     }
 
     /// Apply all pending migrations from the embedded set
@@ -200,8 +237,9 @@ impl Db {
     /// is a member of it and not a superuser, or an administrative role
     /// that can `SET ROLE app_migrator` (a superuser in CI, docker-compose
     /// and the tests). An administrative connection first applies the
-    /// migrations up to `LAST_ADMIN_MIGRATION` as itself and hands what
-    /// it owns to `app_migrator`; then every connection switches to
+    /// migrations up to `LAST_ADMIN_MIGRATION` as itself, hands what it
+    /// owns to `app_migrator`, and creates the `audit_writer` role that
+    /// owns the audit write functions; then every connection switches to
     /// `app_migrator` for the rest. A new database is therefore first
     /// migrated through an administrative connection.
     ///
@@ -223,6 +261,7 @@ impl Db {
         if !acts_as_migrator {
             migrator().run_to(LAST_ADMIN_MIGRATION, &mut conn).await?;
             hand_over_to_app_migrator(&mut conn).await?;
+            ensure_audit_writer_role(&mut conn).await?;
         }
         sqlx::query!("SET ROLE app_migrator")
             .execute(&mut conn)
@@ -260,7 +299,7 @@ impl Db {
     /// transaction-local `set_config`, in one statement, so they reset at
     /// commit or rollback and cannot leak to the next user of the pooled
     /// connection. The role is what makes RLS apply; the setting is what the
-    /// `audit_events_tenant_isolation` policy reads.
+    /// `audit_events_context_read` policy reads.
     pub async fn begin_tenant(&self, tenant_id: TenantId) -> Result<TenantTx> {
         let mut tx = self.pool.begin().await?;
         sqlx::query!(

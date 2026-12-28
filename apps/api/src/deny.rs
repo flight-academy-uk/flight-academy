@@ -21,6 +21,7 @@ use rand_core::{OsRng, RngCore};
 use sha2::Sha256;
 use zeroize::Zeroizing;
 
+use crate::audit_context::audit_context;
 use crate::error::ApiError;
 
 /// Shortest accepted audit key, in bytes: the output size of SHA-256.
@@ -138,12 +139,7 @@ impl DenyContext<'_> {
             "reason": reason,
         });
         self.db
-            .write_audit_event(
-                chain,
-                self.subject.actor_class.as_str(),
-                Some(self.subject.user_id),
-                payload,
-            )
+            .write_audit_event(audit_context(self.subject), chain, payload)
             .await?;
         Ok(())
     }
