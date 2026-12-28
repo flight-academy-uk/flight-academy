@@ -4,9 +4,39 @@
 
 use flight_academy_core::UserId;
 use flight_academy_db::Chain;
+use flight_academy_db::audit::{HashInput, payload_hash};
 use flight_academy_test_support::{fresh_db, seed_tenant};
 use sqlx::Row;
+use sqlx::postgres::PgRow;
+use time::OffsetDateTime;
 use uuid::Uuid;
+
+/// Re-derive a stored row's hash from its own columns.
+fn rederive(row: &PgRow) -> Vec<u8> {
+    rederive_at(row, row.get("seq"))
+}
+
+/// Re-derive a stored row's hash as if it sat at position `seq`.
+fn rederive_at(row: &PgRow, seq: i64) -> Vec<u8> {
+    let payload: serde_json::Value = row.get("payload");
+    let actor_class: String = row.get("actor_class");
+    let chain_kind: String = row.get("chain_kind");
+    let prev_hash: Option<Vec<u8>> = row.get("prev_hash");
+    payload_hash(
+        &HashInput {
+            occurred_at: row.get::<OffsetDateTime, _>("occurred_at"),
+            actor_class: &actor_class,
+            actor_id: row.get("actor_id"),
+            tenant_id: row.get("tenant_id"),
+            chain_kind: &chain_kind,
+            chain_id: row.get("chain_id"),
+            seq,
+            payload: &payload,
+        },
+        prev_hash.as_deref(),
+    )
+    .unwrap()
+}
 
 #[tokio::test]
 async fn chain_links_across_three_writes() {
@@ -57,34 +87,33 @@ async fn chain_links_across_three_writes() {
     );
 }
 
+/// The stored row's own columns, read back from the database, re-derive
+/// its stored hash.
 #[tokio::test]
-async fn rederiving_payload_hash_matches_stored_value() {
+async fn rederiving_payload_hash_from_stored_columns_matches() {
     let db = fresh_db().await;
     let tenant = seed_tenant(&db, "derive-test", "Derive Test", "part_145").await;
     let actor = UserId::random();
-
-    let payload = serde_json::json!({"action": "test", "n": 42});
     let written = db
-        .write_tenant_audit_event("member", Some(actor), tenant.id, payload.clone())
+        .write_tenant_audit_event(
+            "member",
+            Some(actor),
+            tenant.id,
+            serde_json::json!({"action": "test", "n": 42}),
+        )
         .await
         .unwrap();
 
-    // Re-derive the payload_hash from the persisted constituent fields.
-    // Mirrors the path the periodic verifier will take per ADR-004 §D.
-    let derived = flight_academy_db::audit::payload_hash(
-        written.occurred_at,
-        "member",
-        Some(actor.as_uuid()),
-        Some(tenant.id.as_uuid()),
-        "tenant",
-        Some(tenant.id.as_uuid()),
-        &payload,
-        written.prev_hash.as_deref(),
-    );
-    assert_eq!(
-        derived, written.payload_hash,
-        "re-derived hash matches what was stored"
-    );
+    let row = sqlx::query(
+        "SELECT occurred_at, actor_class, actor_id, tenant_id, chain_kind, chain_id,
+                seq, payload, prev_hash, payload_hash
+           FROM audit_events WHERE id = $1",
+    )
+    .bind(written.id)
+    .fetch_one(db.pool())
+    .await
+    .unwrap();
+    assert_eq!(rederive(&row), row.get::<Vec<u8>, _>("payload_hash"));
 }
 
 #[tokio::test]
@@ -103,20 +132,61 @@ async fn tampered_payload_fails_rederivation() {
     // row was written. The persisted payload_hash and prev_hash stay the
     // same; only the payload changes.
     let tampered = serde_json::json!({"action": "create", "id": 2});
-    let derived_with_tampered = flight_academy_db::audit::payload_hash(
-        written.occurred_at,
-        "member",
-        Some(actor.as_uuid()),
-        Some(tenant.id.as_uuid()),
-        "tenant",
-        Some(tenant.id.as_uuid()),
-        &tampered,
+    let derived_with_tampered = payload_hash(
+        &HashInput {
+            occurred_at: written.occurred_at,
+            actor_class: "member",
+            actor_id: Some(actor.as_uuid()),
+            tenant_id: Some(tenant.id.as_uuid()),
+            chain_kind: "tenant",
+            chain_id: Some(tenant.id.as_uuid()),
+            seq: written.seq,
+            payload: &tampered,
+        },
         written.prev_hash.as_deref(),
-    );
+    )
+    .unwrap();
     assert_ne!(
         derived_with_tampered, written.payload_hash,
         "tampered payload re-derivation must not match the stored hash"
     );
+}
+
+/// `seq` is hashed: a row re-derived at any other position does not match,
+/// so a row cannot be renumbered without breaking its hash.
+#[tokio::test]
+async fn a_changed_seq_fails_rederivation() {
+    let db = fresh_db().await;
+    let tenant = seed_tenant(&db, "seq-test", "Seq Test", "ato").await;
+    let actor = UserId::random();
+    for n in 1..=2 {
+        db.write_tenant_audit_event(
+            "member",
+            Some(actor),
+            tenant.id,
+            serde_json::json!({"n": n}),
+        )
+        .await
+        .unwrap();
+    }
+    let row = sqlx::query(
+        "SELECT occurred_at, actor_class, actor_id, tenant_id, chain_kind, chain_id,
+                seq, payload, prev_hash, payload_hash
+           FROM audit_events WHERE chain_id = $1 AND seq = 2",
+    )
+    .bind(tenant.id)
+    .fetch_one(db.pool())
+    .await
+    .unwrap();
+    let stored: Vec<u8> = row.get("payload_hash");
+    assert_eq!(rederive(&row), stored);
+    for seq in [1, 3] {
+        assert_ne!(
+            rederive_at(&row, seq),
+            stored,
+            "row 2 re-derived as seq {seq} must not match its stored hash"
+        );
+    }
 }
 
 #[tokio::test]
@@ -335,8 +405,11 @@ async fn concurrent_writes_on_one_chain_succeed_and_stay_linear() {
 
     // seq runs 1..=WRITERS without gaps or repeats, and walking the rows in
     // seq order follows the hash links exactly.
-    let by_seq: Vec<(i64, Vec<u8>, Option<Vec<u8>>)> = sqlx::query_as(
-        "SELECT seq, payload_hash, prev_hash FROM audit_events
+    // Every row's stored hash re-derives from its own columns.
+    let by_seq = sqlx::query(
+        "SELECT occurred_at, actor_class, actor_id, tenant_id, chain_kind, chain_id,
+                seq, payload, prev_hash, payload_hash
+           FROM audit_events
           WHERE chain_kind = 'tenant' AND chain_id = $1
           ORDER BY seq",
     )
@@ -345,15 +418,18 @@ async fn concurrent_writes_on_one_chain_succeed_and_stay_linear() {
     .await
     .unwrap();
     let mut previous: Option<Vec<u8>> = None;
-    for (expected_seq, (seq, hash, prev)) in (1..).zip(&by_seq) {
-        assert_eq!(*seq, expected_seq, "seq has a gap or repeat");
+    for (expected_seq, row) in (1..).zip(&by_seq) {
+        let seq: i64 = row.get("seq");
+        let hash: Vec<u8> = row.get("payload_hash");
+        assert_eq!(seq, expected_seq, "seq has a gap or repeat");
         assert_eq!(
-            *prev,
+            row.get::<Option<Vec<u8>>, _>("prev_hash"),
             previous,
             "row {seq} does not link to row {}",
             seq - 1
         );
-        previous = Some(hash.clone());
+        assert_eq!(rederive(row), hash, "row {seq} does not re-derive");
+        previous = Some(hash);
     }
 
     let (seq, tip_hash): (i64, Option<Vec<u8>>) = sqlx::query_as(

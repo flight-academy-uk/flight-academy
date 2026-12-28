@@ -9,7 +9,7 @@
 //! where:
 //!
 //! * `canonical_json` is RFC 8785 (JCS) over
-//!   `{occurred_at, actor_class, actor_id, tenant_id, chain_kind, chain_id, payload}`.
+//!   `{occurred_at, actor_class, actor_id, tenant_id, chain_kind, chain_id, seq, payload}`.
 //!   `id` and `payload_hash` are deliberately excluded from the canonical
 //!   input — `id` is `gen_random_uuid` (not chain-meaningful) and
 //!   `payload_hash` is the output of the hash, not an input to it.
@@ -19,9 +19,16 @@
 //!   `NULL`, the second hasher update is a no-op — the canonical input
 //!   alone determines the first hash.
 //!
-//! Each row also carries `seq`, its position in the chain (1, 2, 3 ...),
-//! assigned from the head under the same lock. Chains are read in `seq`
-//! order. `seq` is not part of the hash input.
+//! `seq` is the row's position in its chain (1, 2, 3 ...), assigned from
+//! the head under the same lock, and chains are read in `seq` order.
+//! Reordering rows is already caught by `prev_hash`; hashing `seq` means a
+//! row's position is authenticated by its own hash, without its neighbour,
+//! so a partial segment of a chain can be re-walked on its own (ADR-004
+//! §D). `seq` reaches JCS as a JSON number, so values above 2^53 are not
+//! guaranteed to canonicalise distinctly.
+//!
+//! Changing the hash input changes the chain format. `seq` joined it
+//! before any release shipped, so every stored row uses this form.
 //!
 //! ## Hash agility
 //!
@@ -68,6 +75,7 @@ struct CanonicalAuditRow<'a> {
     tenant_id: Option<Uuid>,
     chain_kind: &'a str,
     chain_id: Option<Uuid>,
+    seq: i64,
     payload: &'a serde_json::Value,
 }
 
@@ -256,37 +264,19 @@ async fn append_in_tx(
     // ids guessable.
     let row_id = Uuid::new_v4();
 
-    // Canonical input. RFC 3339 with UTC offset for occurred_at — a
-    // deterministic byte sequence independent of pg locale or session
-    // timezone. `expect` not `?` here: format on a server-generated
-    // OffsetDateTime never fails; if it does we have a code bug worth
-    // crashing on, not a runtime error to surface to a caller.
-    let occurred_at_str = occurred_at
-        .format(&time::format_description::well_known::Rfc3339)
-        .expect("OffsetDateTime always RFC 3339 formattable");
-    let row_input = CanonicalAuditRow {
-        occurred_at: occurred_at_str,
-        actor_class,
-        actor_id,
-        tenant_id,
-        chain_kind,
-        chain_id: Some(chain_id),
-        payload,
-    };
-    let canonical = serde_jcs::to_vec(&row_input)
-        .expect("CanonicalAuditRow has no non-finite floats; jcs encode is infallible");
-
-    // payload_hash = SHA-256(canonical || prev_hash).
-    //   * For the first row in a chain (prev_hash = NULL), the second
-    //     update is skipped — the canonical input alone determines the
-    //     hash. A `NULL`-vs-`Some(&[])` ambiguity is avoided because
-    //     the column stores NULL distinctly from an empty BYTEA.
-    let mut hasher = Sha256::new();
-    hasher.update(&canonical);
-    if let Some(p) = prev_hash.as_deref() {
-        hasher.update(p);
-    }
-    let payload_hash = hasher.finalize().to_vec();
+    let payload_hash = payload_hash(
+        &HashInput {
+            occurred_at,
+            actor_class,
+            actor_id,
+            tenant_id,
+            chain_kind,
+            chain_id: Some(chain_id),
+            seq,
+            payload,
+        },
+        prev_hash.as_deref(),
+    )?;
 
     sqlx::query!(
         "INSERT INTO audit_events
@@ -438,50 +428,132 @@ pub async fn verify_pool_role(conn: &mut sqlx::PgConnection) -> Result<()> {
     })
 }
 
-/// Re-derive the `payload_hash` for a row from its persisted constituent
-/// fields. Used by chain-integrity verifiers (tests today, the periodic
-/// audit verifier per ADR-004 §D later) to detect rows whose `payload` or
-/// `prev_hash` was tampered with after insert.
+/// The persisted fields of one `audit_events` row that its hash covers.
+/// Fields are public so a verifier can build one from a stored row.
+#[derive(Debug, Clone, Copy)]
+pub struct HashInput<'a> {
+    pub occurred_at: OffsetDateTime,
+    pub actor_class: &'a str,
+    pub actor_id: Option<Uuid>,
+    pub tenant_id: Option<Uuid>,
+    pub chain_kind: &'a str,
+    pub chain_id: Option<Uuid>,
+    pub seq: i64,
+    pub payload: &'a serde_json::Value,
+}
+
+/// Derive a row's `payload_hash` from its persisted fields and the
+/// previous row's hash. The writer computes every row's hash with this
+/// function, and chain-integrity verifiers (tests today, the periodic
+/// audit verifier per ADR-004 §D later) use it to detect rows whose
+/// fields, position or link were altered after insert.
 ///
-/// Free function rather than `Db::` associated function — the operation
-/// is pure compute with no database interaction; placing it on `Db` would
-/// mislead a reader into expecting a DB round-trip.
+/// A free function rather than a `Db` method: it is pure compute, and a
+/// `Db` method would suggest a database round trip.
 ///
-/// Inputs must be exactly the values that were inserted; the caller is
-/// responsible for SELECT-ing them with the same shape. The arity matches
-/// the row's canonical-input shape exactly — clippy's too-many-arguments
-/// lint argues for a struct, but the struct would only be used at this
-/// call boundary and `CanonicalAuditRow` already fills that role
-/// internally with the same fields.
-#[allow(clippy::too_many_arguments)]
-pub fn payload_hash(
-    occurred_at: OffsetDateTime,
-    actor_class: &str,
-    actor_id: Option<Uuid>,
-    tenant_id: Option<Uuid>,
-    chain_kind: &str,
-    chain_id: Option<Uuid>,
-    payload: &serde_json::Value,
-    prev_hash: Option<&[u8]>,
-) -> Vec<u8> {
-    let occurred_at_str = occurred_at
-        .format(&time::format_description::well_known::Rfc3339)
-        .expect("OffsetDateTime always RFC 3339 formattable");
-    let row_input = CanonicalAuditRow {
-        occurred_at: occurred_at_str,
-        actor_class,
-        actor_id,
-        tenant_id,
-        chain_kind,
-        chain_id,
-        payload,
-    };
-    let canonical = serde_jcs::to_vec(&row_input)
-        .expect("CanonicalAuditRow has no non-finite floats; jcs encode is infallible");
+/// The inputs must be exactly the values that were inserted.
+pub fn payload_hash(row: &HashInput<'_>, prev_hash: Option<&[u8]>) -> Result<Vec<u8>> {
+    // RFC 3339 with UTC offset: a deterministic byte sequence independent
+    // of PostgreSQL locale or session timezone. A value with no RFC 3339
+    // form (possible in a stored row, never from the writer) is an error,
+    // so a verifier reports it rather than aborting.
+    let occurred_at = row
+        .occurred_at
+        .format(&time::format_description::well_known::Rfc3339)?;
+    let canonical = serde_jcs::to_vec(&CanonicalAuditRow {
+        occurred_at,
+        actor_class: row.actor_class,
+        actor_id: row.actor_id,
+        tenant_id: row.tenant_id,
+        chain_kind: row.chain_kind,
+        chain_id: row.chain_id,
+        seq: row.seq,
+        payload: row.payload,
+    })
+    .map_err(Error::Canonicalise)?;
+    // SHA-256(canonical || prev_hash). For a chain's first row prev_hash
+    // is NULL and the second update is skipped; NULL is stored distinctly
+    // from an empty BYTEA, so the two cannot be confused.
     let mut hasher = Sha256::new();
     hasher.update(&canonical);
     if let Some(p) = prev_hash {
         hasher.update(p);
     }
-    hasher.finalize().to_vec()
+    Ok(hasher.finalize().to_vec())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{HashInput, payload_hash};
+    use time::macros::datetime;
+    use uuid::{Uuid, uuid};
+
+    const ACTOR: Uuid = uuid!("11111111-1111-4111-8111-111111111111");
+    const TENANT: Uuid = uuid!("22222222-2222-4222-8222-222222222222");
+    const USER: Uuid = uuid!("33333333-3333-4333-8333-333333333333");
+
+    fn hex(bytes: &[u8]) -> String {
+        bytes.iter().map(|b| format!("{b:02x}")).collect()
+    }
+
+    #[test]
+    fn a_timestamp_with_no_rfc_3339_form_is_an_error_not_a_panic() {
+        let payload = serde_json::json!({"k": "v"});
+        let mut row = tenant_row(1, &payload);
+        // An offset with a seconds part has no RFC 3339 form.
+        row.occurred_at = datetime!(2027-01-01 0:00 +00:00:30);
+        assert!(matches!(
+            payload_hash(&row, None),
+            Err(crate::Error::FormatTimestamp(_))
+        ));
+    }
+
+    fn tenant_row(seq: i64, payload: &serde_json::Value) -> HashInput<'_> {
+        HashInput {
+            occurred_at: datetime!(2027-01-01 0:00 UTC),
+            actor_class: "member",
+            actor_id: Some(ACTOR),
+            tenant_id: Some(TENANT),
+            chain_kind: "tenant",
+            chain_id: Some(TENANT),
+            seq,
+            payload,
+        }
+    }
+
+    // Known answers computed independently of this code: SHA-256 over the
+    // RFC 8785 form of each row, followed by the previous row's hash.
+    #[test]
+    fn known_answers_pin_the_chain_format() {
+        let first = serde_json::json!({"action": "create", "n": 1});
+        let h1 = payload_hash(&tenant_row(1, &first), None).unwrap();
+        assert_eq!(
+            hex(&h1),
+            "9fc61f3dfb474f7d54ca5d3b17a1a63dc26e3def59b84a16b50d6fdca36589ee"
+        );
+
+        let second = serde_json::json!({"action": "update", "n": 2});
+        let h2 = payload_hash(&tenant_row(2, &second), Some(&h1)).unwrap();
+        assert_eq!(
+            hex(&h2),
+            "b5b66be429e80676ba47b5d19b44aea313695b3063217b8de40833258c141b14"
+        );
+
+        // A user chain with no actor and no tenant: both encode as null.
+        let payload = serde_json::json!({"k": "v"});
+        let system = HashInput {
+            occurred_at: datetime!(2027-01-01 0:00 UTC),
+            actor_class: "system",
+            actor_id: None,
+            tenant_id: None,
+            chain_kind: "user",
+            chain_id: Some(USER),
+            seq: 1,
+            payload: &payload,
+        };
+        assert_eq!(
+            hex(&payload_hash(&system, None).unwrap()),
+            "d7218c8dd22a6a0a28e5eeb2a30cb7d05d843887d3158191629d938499951d31"
+        );
+    }
 }
