@@ -44,6 +44,74 @@ pub fn migrator() -> sqlx::migrate::Migrator {
     sqlx::migrate!("./migrations")
 }
 
+/// The newest migration written before `app_migrator` owned the schema.
+/// Migrations up to and including this one are applied by the connecting
+/// administrative role, as they always were, so a database stopped at
+/// any earlier point upgrades exactly as before; every later migration
+/// runs as `app_migrator`. A backfill in a later migration therefore runs
+/// subject to row-level security on any table with `FORCE ROW LEVEL
+/// SECURITY`.
+const LAST_ADMIN_MIGRATION: i64 = 20261123130000;
+
+/// Hands the application's objects to `app_migrator`; runs on an
+/// administrative connection once the migrations up to
+/// [`LAST_ADMIN_MIGRATION`] are applied. Safe to repeat. Makes
+/// `app_migrator` the owner of schema `public` and of every relation and
+/// routine in it owned by the connecting role, other than extension
+/// members, so objects in the same database that belong to other roles
+/// are left alone. Indexes and sequences owned by a column follow their
+/// table. Each change is reported as a `NOTICE`.
+async fn hand_over_to_app_migrator(conn: &mut sqlx::PgConnection) -> Result<()> {
+    sqlx::query!(
+        r#"DO $hand_over$
+DECLARE
+    obj record;
+BEGIN
+    IF (SELECT nspowner FROM pg_namespace WHERE nspname = 'public')
+           <> 'app_migrator'::regrole THEN
+        ALTER SCHEMA public OWNER TO app_migrator;
+        RAISE NOTICE 'schema public now owned by app_migrator';
+    END IF;
+
+    FOR obj IN
+        SELECT c.oid::regclass AS name
+          FROM pg_class c
+         WHERE c.relnamespace = 'public'::regnamespace
+           AND c.relkind IN ('r', 'p', 'v', 'm', 'S', 'f')
+           AND c.relowner = (SELECT oid FROM pg_roles WHERE rolname = current_user)
+           AND NOT EXISTS (
+               SELECT 1 FROM pg_depend d
+                WHERE d.classid = 'pg_class'::regclass
+                  AND d.objid = c.oid
+                  AND (d.deptype = 'e'
+                       OR (c.relkind = 'S' AND d.deptype IN ('a', 'i'))))
+    LOOP
+        EXECUTE format('ALTER TABLE %s OWNER TO app_migrator', obj.name);
+        RAISE NOTICE '% now owned by app_migrator', obj.name;
+    END LOOP;
+
+    FOR obj IN
+        SELECT p.oid::regprocedure AS name
+          FROM pg_proc p
+         WHERE p.pronamespace = 'public'::regnamespace
+           AND p.proowner = (SELECT oid FROM pg_roles WHERE rolname = current_user)
+           AND NOT EXISTS (
+               SELECT 1 FROM pg_depend d
+                WHERE d.classid = 'pg_proc'::regclass
+                  AND d.objid = p.oid
+                  AND d.deptype = 'e')
+    LOOP
+        EXECUTE format('ALTER ROUTINE %s OWNER TO app_migrator', obj.name);
+        RAISE NOTICE '% now owned by app_migrator', obj.name;
+    END LOOP;
+END
+$hand_over$;"#
+    )
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
 /// Connection pool handle. Constructed via [`Db::connect`], drives
 /// migrations via [`Db::migrate`], and runs every query the application
 /// issues as one of its methods. The raw pool is reachable only by tests,
@@ -118,11 +186,43 @@ impl Db {
     }
 
     /// Apply all pending migrations from the embedded set
-    /// (`crates/flight-academy-db/migrations/`). Idempotent: the
+    /// (`crates/flight-academy-db/migrations/`) so that `app_migrator`
+    /// owns every object they create (ADR-002 §F). Idempotent: the
     /// `_sqlx_migrations` table records what has been applied; this is a
     /// no-op when the database is already at the latest version.
+    ///
+    /// The connecting role is either `app_migrator`, or a login role that
+    /// is a member of it and not a superuser, or an administrative role
+    /// that can `SET ROLE app_migrator` (a superuser in CI, docker-compose
+    /// and the tests). An administrative connection first applies the
+    /// migrations up to `LAST_ADMIN_MIGRATION` as itself and hands what
+    /// it owns to `app_migrator`; then every connection switches to
+    /// `app_migrator` for the rest. A new database is therefore first
+    /// migrated through an administrative connection.
+    ///
+    /// The connection is detached from the pool so the role switch can
+    /// never reach a later query.
     pub async fn migrate(&self) -> Result<()> {
-        migrator().run(&self.pool).await?;
+        let mut conn = self.pool.acquire().await?.detach();
+        let acts_as_migrator = sqlx::query_scalar!(
+            r#"SELECT CASE
+                 WHEN NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'app_migrator')
+                   THEN false
+                 ELSE current_user = 'app_migrator'
+                   OR (NOT (SELECT rolsuper FROM pg_roles WHERE rolname = current_user)
+                       AND pg_has_role(current_user, 'app_migrator', 'MEMBER'))
+               END AS "acts_as_migrator!""#
+        )
+        .fetch_one(&mut conn)
+        .await?;
+        if !acts_as_migrator {
+            migrator().run_to(LAST_ADMIN_MIGRATION, &mut conn).await?;
+            hand_over_to_app_migrator(&mut conn).await?;
+        }
+        sqlx::query!("SET ROLE app_migrator")
+            .execute(&mut conn)
+            .await?;
+        migrator().run(&mut conn).await?;
         Ok(())
     }
 

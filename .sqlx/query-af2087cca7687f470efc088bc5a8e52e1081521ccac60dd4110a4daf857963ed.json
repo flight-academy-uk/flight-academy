@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SET ROLE app_migrator",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "af2087cca7687f470efc088bc5a8e52e1081521ccac60dd4110a4daf857963ed"
+}
