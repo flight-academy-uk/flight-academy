@@ -19,7 +19,7 @@ async fn home_returns_html_200() {
 
     assert_eq!(resp.status(), StatusCode::OK);
 
-    // Maud's `IntoResponse` wraps `Markup` with `text/html; charset=utf-8`.
+    // Maud's `IntoResponse` wraps `Html` with `text/html; charset=utf-8`.
     let content_type = resp
         .headers()
         .get(header::CONTENT_TYPE)

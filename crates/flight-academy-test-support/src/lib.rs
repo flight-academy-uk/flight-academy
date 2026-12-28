@@ -278,7 +278,6 @@ pub async fn seed_tenant_audit_events(db: &Db, tenant_id: TenantId, count: usize
 #[cfg(test)]
 mod tests {
     use super::*;
-    use testcontainers_modules::testcontainers::bollard::models::MountPointTypeEnum;
 
     fn labels(pairs: &[(&str, &str)]) -> HashMap<String, String> {
         pairs
@@ -328,7 +327,7 @@ mod tests {
             .mounts
             .unwrap_or_default()
             .into_iter()
-            .filter(|m| m.typ == Some(MountPointTypeEnum::VOLUME))
+            .filter(|m| m.typ.as_deref() == Some("volume"))
             .collect();
         assert!(volumes.is_empty(), "volume mounts: {volumes:?}");
         let labels = inspect.config.and_then(|c| c.labels).unwrap_or_default();

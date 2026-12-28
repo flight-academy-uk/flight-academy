@@ -10,7 +10,12 @@ use zstd_window::{ZSTD_HTTP_MAX_WINDOW, zstd_window_size};
 
 #[test]
 fn a_streamed_level_22_frame_declares_128_mib_through_the_window_descriptor() {
-    let frame = zstd::encode_all(&b"flight academy"[..], 22).expect("encode");
+    // Without a content size the frame cannot be single-segment, so it
+    // must declare its window through the window descriptor.
+    let mut encoder = zstd::stream::Encoder::new(Vec::new(), 22).expect("encoder");
+    encoder.include_contentsize(false).expect("no content size");
+    std::io::Write::write_all(&mut encoder, b"flight academy").expect("write");
+    let frame = encoder.finish().expect("finish");
     assert_eq!(frame[4] & 0b0010_0000, 0, "not single-segment");
     assert_eq!(zstd_window_size(&frame), Some(128 * 1024 * 1024));
 }

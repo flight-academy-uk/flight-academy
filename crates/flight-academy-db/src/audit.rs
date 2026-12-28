@@ -508,6 +508,24 @@ mod tests {
         ));
     }
 
+    #[test]
+    fn known_answer_pins_number_format_and_utf16_key_order() {
+        // RFC 8785 sorts keys by UTF-16 code units, so the emoji (a
+        // surrogate pair from 0xD83D) sorts before U+FB01, unlike
+        // code-point order. Numbers use ECMAScript form: 1e21 is "1e+21".
+        let payload = serde_json::json!({
+            "z": "\u{20ac}",
+            "\u{e9}": 1.5,
+            "\u{fb01}": 0.1,
+            "\u{1F600}": true,
+            "n": 1e21,
+        });
+        assert_eq!(
+            hex(&payload_hash(&tenant_row(1, &payload), None).unwrap()),
+            "db162894fb675657827ad13b018dc047dbb5966f97acb1b6204b6c9f2d732077"
+        );
+    }
+
     fn tenant_row(seq: i64, payload: &serde_json::Value) -> HashInput<'_> {
         HashInput {
             occurred_at: datetime!(2027-01-01 0:00 UTC),
