@@ -272,6 +272,78 @@ async fn fa001_locking_another_tenants_chain() {
 }
 
 #[tokio::test]
+async fn fa001_staff_on_a_tenant_chain() {
+    let s = setup("fa001-staff").await;
+    let staff = AuditContext::Subject {
+        user_id: s.user,
+        tenant_id: Some(s.tenant),
+        actor_class: "staff",
+    };
+    let a = Append {
+        actor_class: "staff",
+        ..s.valid.clone()
+    };
+    expect_refusal(&s, staff, a, "FA001").await;
+}
+
+#[tokio::test]
+async fn staff_may_append_to_their_own_user_chain() {
+    let db = fresh_db().await;
+    let user = UserId::random();
+    let staff = AuditContext::Subject {
+        user_id: user,
+        tenant_id: None,
+        actor_class: "staff",
+    };
+    let mut tx = as_app_api(&db, staff).await;
+    audit::append_in_tx(&mut tx, staff, Chain::User(user), &serde_json::json!({}))
+        .await
+        .expect("staff on their own user chain");
+    tx.commit().await.unwrap();
+}
+
+/// A database clock that steps backwards (an NTP correction, a restored
+/// VM) does not stop audited writes: the next row takes the chain's last
+/// time, so times still never go backwards within a chain.
+#[tokio::test]
+async fn a_clock_that_steps_back_does_not_stop_appends() {
+    let s = setup("clock-step").await;
+    // Put the chain's last row a minute ahead of the database clock.
+    let ahead: OffsetDateTime = sqlx::query_scalar(
+        "UPDATE audit_chain_heads SET last_occurred_at = clock_timestamp() + interval '1 minute'
+          WHERE chain_kind = 'tenant' AND chain_id = $1
+         RETURNING last_occurred_at",
+    )
+    .bind(s.tenant.as_uuid())
+    .fetch_one(s.db.pool())
+    .await
+    .unwrap();
+
+    let ctx = member(s.user, s.tenant);
+    let mut tx = as_app_api(&s.db, ctx).await;
+    let event = audit::append_in_tx(
+        &mut tx,
+        ctx,
+        Chain::Tenant(s.tenant),
+        &serde_json::json!({}),
+    )
+    .await
+    .expect("append despite the clock being behind the chain");
+    tx.commit().await.unwrap();
+    assert_eq!(event.seq, 2);
+    assert_eq!(event.occurred_at, ahead, "takes the chain's last time");
+
+    // A time beyond both the clock and the chain's last row is still refused.
+    let a = Append {
+        seq: 3,
+        prev_hash: Some(event.payload_hash),
+        occurred_at: ahead + time::Duration::hours(1),
+        ..s.valid.clone()
+    };
+    expect_refusal(&s, ctx, a, "FA004").await;
+}
+
+#[tokio::test]
 async fn fa002_a_seq_that_skips_ahead() {
     let s = setup("fa002").await;
     let a = Append {

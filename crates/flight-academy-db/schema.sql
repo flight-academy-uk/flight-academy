@@ -59,7 +59,8 @@ BEGIN
            AND (p_actor_class IS DISTINCT FROM 'system' OR p_actor_id IS NOT NULL))
        OR (ctx_user IS NOT NULL
            AND (p_actor_class NOT IN ('member', 'staff')
-                OR p_actor_id IS DISTINCT FROM ctx_user)) THEN
+                OR p_actor_id IS DISTINCT FROM ctx_user
+                OR (p_actor_class = 'staff' AND p_chain_kind <> 'user'))) THEN
         RAISE EXCEPTION 'row is outside the transaction''s audit context'
             USING ERRCODE = 'FA001';
     END IF;
@@ -88,7 +89,7 @@ BEGIN
     END IF;
     IF p_occurred_at IS NULL
        OR p_occurred_at < head.last_occurred_at
-       OR p_occurred_at > clock_timestamp() THEN
+       OR p_occurred_at > greatest(clock_timestamp(), head.last_occurred_at) THEN
         RAISE EXCEPTION 'occurred_at is outside the chain''s time range'
             USING ERRCODE = 'FA004';
     END IF;
@@ -244,12 +245,11 @@ BEGIN
 
     -- Lock first, then read the clock, so a caller that waited records a
     -- time no older than the row it will link to.
-    SELECT h.seq, h.tip_hash
-      INTO seq, tip_hash
+    SELECT h.seq, h.tip_hash, greatest(clock_timestamp(), h.last_occurred_at)
+      INTO seq, tip_hash, occurred_at
       FROM public.audit_chain_heads h
      WHERE h.chain_kind = p_chain_kind AND h.chain_id = p_chain_id
        FOR UPDATE;
-    occurred_at := clock_timestamp();
     RETURN NEXT;
 END
 $$;

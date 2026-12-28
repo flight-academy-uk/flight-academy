@@ -15,13 +15,13 @@ use axum::extract::MatchedPath;
 use axum::http::Method;
 use flight_academy_auth::{Action, Denied, Policy, Resource, Subject, authorise};
 use flight_academy_core::Error;
-use flight_academy_db::{Chain, Db};
+use flight_academy_db::Db;
 use hmac::{Hmac, KeyInit, Mac};
 use rand_core::{OsRng, RngCore};
 use sha2::Sha256;
 use zeroize::Zeroizing;
 
-use crate::audit_context::audit_context;
+use crate::audit_context::{audit_context, own_chain};
 use crate::error::ApiError;
 
 /// Shortest accepted audit key, in bytes: the output size of SHA-256.
@@ -120,10 +120,7 @@ impl DenyContext<'_> {
     }
 
     async fn record(&self, reason: &'static str) -> Result<(), ApiError> {
-        let chain = match self.subject.tenant_id {
-            Some(tenant_id) => Chain::Tenant(tenant_id),
-            None => Chain::User(self.subject.user_id),
-        };
+        let chain = own_chain(self.subject);
         let requested = if is_well_formed_slug(self.requested_tenant) {
             serde_json::json!({
                 "tenant_slug_hmac": self.key.mac_hex("tenant-slug", self.requested_tenant),

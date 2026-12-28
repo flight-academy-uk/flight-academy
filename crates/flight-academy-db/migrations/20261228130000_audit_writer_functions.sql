@@ -10,19 +10,28 @@
 --   FA001  the chain or actor does not match the transaction's context
 --   FA002  seq is not the head's seq + 1
 --   FA003  prev_hash is not the head's tip
---   FA004  occurred_at is before the chain's last row or in the future
+--   FA004  occurred_at is before the chain's last row, or later than both
+--          the clock and that row
 --   FA005  payload_hash is missing or not 32 bytes
 --   FA006  the row's tenant_id does not fit its chain
 --
--- Both functions are SECURITY DEFINER and owned by audit_writer, which
--- alone may insert into audit_events and touch audit_chain_heads. Their
+-- Time. occurred_at is for display and partitioning; seq orders the
+-- chain. audit_lock_tip returns the later of the clock and the chain's
+-- last occurred_at, so times never go backwards within a chain and a
+-- database clock that steps back does not stop audited writes.
+--
+-- Both functions are SECURITY DEFINER and owned by audit_writer, the only
+-- role granted INSERT on audit_events and access to audit_chain_heads
+-- (the table owner and roles that bypass row-level security aside). Their
 -- callers need EXECUTE on the functions and nothing on either table.
 --
 -- Context. A request transaction sets app.current_user (and
 -- app.current_tenant when the subject acts in a tenant) from the
--- authenticated subject. Such a transaction may append only to that
--- tenant's chain or that user's own chain, as that user, with a member
--- or staff actor class. A transaction with no user context is a system
+-- authenticated subject. Such a transaction may append only as that
+-- user: a member to that tenant's chain or the member's own user chain,
+-- staff to their own user chain only (staff actions belong on the
+-- platform chain, ADR-010 §E, which the staff plane will write). A
+-- transaction with no user context is a system
 -- transaction: it may append to tenant and user chains, but only with
 -- actor_class 'system' and no actor. The platform chain is reserved for
 -- the staff plane and refused here. The settings are transaction-local
@@ -88,12 +97,11 @@ BEGIN
 
     -- Lock first, then read the clock, so a caller that waited records a
     -- time no older than the row it will link to.
-    SELECT h.seq, h.tip_hash
-      INTO seq, tip_hash
+    SELECT h.seq, h.tip_hash, greatest(clock_timestamp(), h.last_occurred_at)
+      INTO seq, tip_hash, occurred_at
       FROM public.audit_chain_heads h
      WHERE h.chain_kind = p_chain_kind AND h.chain_id = p_chain_id
        FOR UPDATE;
-    occurred_at := clock_timestamp();
     RETURN NEXT;
 END
 $$;
@@ -128,7 +136,8 @@ BEGIN
            AND (p_actor_class IS DISTINCT FROM 'system' OR p_actor_id IS NOT NULL))
        OR (ctx_user IS NOT NULL
            AND (p_actor_class NOT IN ('member', 'staff')
-                OR p_actor_id IS DISTINCT FROM ctx_user)) THEN
+                OR p_actor_id IS DISTINCT FROM ctx_user
+                OR (p_actor_class = 'staff' AND p_chain_kind <> 'user'))) THEN
         RAISE EXCEPTION 'row is outside the transaction''s audit context'
             USING ERRCODE = 'FA001';
     END IF;
@@ -157,7 +166,7 @@ BEGIN
     END IF;
     IF p_occurred_at IS NULL
        OR p_occurred_at < head.last_occurred_at
-       OR p_occurred_at > clock_timestamp() THEN
+       OR p_occurred_at > greatest(clock_timestamp(), head.last_occurred_at) THEN
         RAISE EXCEPTION 'occurred_at is outside the chain''s time range'
             USING ERRCODE = 'FA004';
     END IF;
