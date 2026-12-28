@@ -257,27 +257,17 @@ async fn migrate(args: DatabaseArgs) -> Result<()> {
     let db = flight_academy_db::Db::connect(&args.database_url, &migration_pool()).await?;
     db.migrate().await?;
     tracing::info!("migrations applied");
-    match ensure_audit_partitions(&db).await {
-        Ok(created) => tracing::info!(created, "audit partitions ensured"),
-        // The migrations are applied; a deploy need not stop for this
-        // while partitions still reach far enough ahead.
-        Err(err)
-            if db
-                .audit_partition_coverage()
-                .await
-                .is_ok_and(|c| c.is_ready(time::OffsetDateTime::now_utc())) =>
-        {
-            tracing::warn!(%err, "could not ensure audit partitions; coverage is still sufficient");
-        }
-        Err(err) => return Err(err.into()),
-    }
+    // The migrations are applied; a deploy need not stop over a failed
+    // partition run while coverage is still comfortably sufficient.
+    let created = ensure_and_verify(&db, OnEnsureError::Tolerate).await?;
+    tracing::info!(created, "audit partitions ensured");
     Ok(())
 }
 
 async fn ensure_partitions(args: DatabaseArgs) -> Result<()> {
     init_tracing();
     let db = flight_academy_db::Db::connect(&args.database_url, &migration_pool()).await?;
-    let created = ensure_audit_partitions(&db).await?;
+    let created = ensure_and_verify(&db, OnEnsureError::Fail).await?;
     tracing::info!(created, "audit partitions ensured");
     Ok(())
 }
@@ -305,6 +295,51 @@ async fn ensure_audit_partitions(db: &flight_academy_db::Db) -> flight_academy_d
             }
             Err(err) => return Err(err),
         }
+    }
+}
+
+/// What a failed partition run means for the command.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum OnEnsureError {
+    /// `migrate`: the migrations are applied, so warn and carry on while
+    /// coverage is still comfortably sufficient.
+    Tolerate,
+    /// `ensure-partitions`: the run is the job's whole purpose, so fail.
+    Fail,
+}
+
+/// Ensure partitions, then re-read coverage and fail while it is short of
+/// [`flight_academy_db::PARTITION_WARNING_HEADROOM`]. The re-read catches
+/// a run that created nothing because another session held the lock and
+/// then failed, which would otherwise look like success.
+async fn ensure_and_verify(db: &flight_academy_db::Db, on_error: OnEnsureError) -> Result<i32> {
+    let ensured = ensure_audit_partitions(db).await;
+    let now = time::OffsetDateTime::now_utc();
+    let shortfall = db
+        .audit_partition_coverage()
+        .await
+        .map(|c| c.needs_attention(now).then(|| c.covered_until(now)));
+    partition_outcome(ensured, shortfall, on_error)
+}
+
+/// Decide a partition command's result from the run and the coverage
+/// read after it. `shortfall` is `Some(covered_until)` when coverage
+/// needs attention.
+fn partition_outcome(
+    ensured: flight_academy_db::Result<i32>,
+    shortfall: flight_academy_db::Result<Option<time::OffsetDateTime>>,
+    on_error: OnEnsureError,
+) -> Result<i32> {
+    match (ensured, shortfall) {
+        (Err(err), _) if on_error == OnEnsureError::Fail => Err(err.into()),
+        // Coverage cannot be confirmed, so the run cannot count as done.
+        (Err(err), Err(_)) | (Ok(_), Err(err)) => Err(err.into()),
+        (_, Ok(Some(covered_until))) => Err(Error::PartitionsShort { covered_until }),
+        (Err(err), Ok(None)) => {
+            tracing::warn!(%err, "could not ensure audit partitions; coverage is still sufficient");
+            Ok(0)
+        }
+        (Ok(created), Ok(None)) => Ok(created),
     }
 }
 
@@ -408,6 +443,39 @@ fn accessible_by_others(mode: u32) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use super::{OnEnsureError, partition_outcome};
+    use time::macros::datetime;
+
+    fn db_err() -> flight_academy_db::Error {
+        flight_academy_db::Error::from(sqlx::Error::PoolTimedOut)
+    }
+
+    const SHORT: Option<time::OffsetDateTime> = Some(datetime!(2027-01-10 0:00 UTC));
+
+    #[test]
+    fn a_partition_run_passes_only_with_comfortable_coverage() {
+        for on_error in [OnEnsureError::Tolerate, OnEnsureError::Fail] {
+            assert_eq!(partition_outcome(Ok(2), Ok(None), on_error).unwrap(), 2);
+            // A lost lock race returns 0; short coverage afterwards fails.
+            assert!(matches!(
+                partition_outcome(Ok(0), Ok(SHORT), on_error),
+                Err(super::Error::PartitionsShort { .. })
+            ));
+            // Coverage that cannot be read is not success.
+            assert!(partition_outcome(Ok(0), Err(db_err()), on_error).is_err());
+            assert!(partition_outcome(Err(db_err()), Ok(SHORT), on_error).is_err());
+        }
+    }
+
+    #[test]
+    fn only_migrate_tolerates_a_failed_run_with_comfortable_coverage() {
+        assert_eq!(
+            partition_outcome(Err(db_err()), Ok(None), OnEnsureError::Tolerate).unwrap(),
+            0
+        );
+        assert!(partition_outcome(Err(db_err()), Ok(None), OnEnsureError::Fail).is_err());
+    }
+
     use super::*;
 
     fn dev(
