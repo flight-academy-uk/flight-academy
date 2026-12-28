@@ -205,9 +205,10 @@ async fn serve(args: ServeArgs) -> Result<()> {
     let db = flight_academy_db::Db::connect(&args.database.database_url, &pool).await?;
     // Refuse to start on a server older than the oldest supported release.
     db.verify_server_version().await?;
-    // Refuse to start with a pool role that cannot drive the audit chain
-    // writer; see `flight_academy_db::audit::verify_pool_role`.
-    db.verify_audit_pool_role().await?;
+    // The pool must run as an ordinary role that row-level security
+    // applies to, writing audit rows only through the audit functions; see
+    // `flight_academy_db::runtime_role::verify_runtime_role`.
+    db.verify_runtime_role().await?;
     // Audit partitions are created by `migrate` and `ensure-partitions`,
     // never by the API. Watch their coverage once a day and say when it
     // runs short; `/readyz` fails only when it is about to run out.

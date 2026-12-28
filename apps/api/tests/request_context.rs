@@ -7,7 +7,9 @@ use axum::{
     http::{Request, StatusCode, header},
 };
 use flight_academy_core::TenantId;
-use flight_academy_test_support::{fresh_db, member_subject, seed_tenant, tenant_admin_subject};
+use flight_academy_test_support::{
+    TestDb, fresh_test_db, member_subject, seed_tenant, tenant_admin_subject,
+};
 use http_body_util::BodyExt;
 use tower::ServiceExt;
 use uuid::Uuid;
@@ -52,8 +54,8 @@ async fn request_without_an_id_gets_one() {
 
 #[tokio::test]
 async fn problem_details_carry_the_response_request_id() {
-    let db = fresh_db().await;
-    let app = flight_academy_api::app_for_test().layer(Extension(db));
+    let TestDb { api, .. } = fresh_test_db().await;
+    let app = flight_academy_api::app_for_test().layer(Extension(api));
     let mut req = Request::builder()
         .uri("/api/v1/tenants/nope")
         .header("x-request-id", "client-chosen-id")
@@ -73,13 +75,13 @@ async fn problem_details_carry_the_response_request_id() {
 
 #[tokio::test]
 async fn oversized_body_is_rejected_with_413() {
-    let db = fresh_db().await;
+    let TestDb { api, admin: db } = fresh_test_db().await;
     let alpha = seed_tenant(&db, "alpha-academy", "Alpha Academy", "ato").await;
     let config = flight_academy_api::AppConfig {
         body_limit: 1024,
         ..flight_academy_api::AppConfig::ephemeral()
     };
-    let app = flight_academy_api::app_for_test_with(&config).layer(Extension(db));
+    let app = flight_academy_api::app_for_test_with(&config).layer(Extension(api));
 
     let big = serde_json::json!({ "settings": { "note": "x".repeat(4096) } }).to_string();
     let mut req = Request::builder()
@@ -113,13 +115,13 @@ async fn assert_problem_json_with_request_id(resp: axum::response::Response) {
 
 #[tokio::test]
 async fn request_timeout_is_problem_json_408() {
-    let db = fresh_db().await;
+    let TestDb { api, admin: db } = fresh_test_db().await;
     let alpha = seed_tenant(&db, "alpha-academy", "Alpha Academy", "ato").await;
     let config = flight_academy_api::AppConfig {
         request_timeout: std::time::Duration::from_millis(100),
         ..flight_academy_api::AppConfig::ephemeral()
     };
-    let app = flight_academy_api::app_for_test_with(&config).layer(Extension(db));
+    let app = flight_academy_api::app_for_test_with(&config).layer(Extension(api));
     // A body that never arrives: the JSON extractor waits on it until the
     // request timeout fires, so the outcome does not depend on timing.
     let never = futures_util::stream::pending::<Result<axum::body::Bytes, std::io::Error>>();
@@ -138,9 +140,9 @@ async fn request_timeout_is_problem_json_408() {
 
 #[tokio::test]
 async fn extractor_rejection_is_problem_json() {
-    let db = fresh_db().await;
+    let TestDb { api, admin: db } = fresh_test_db().await;
     let alpha = seed_tenant(&db, "alpha-academy", "Alpha Academy", "ato").await;
-    let app = flight_academy_api::app_for_test().layer(Extension(db));
+    let app = flight_academy_api::app_for_test().layer(Extension(api));
     let mut req = Request::builder()
         .method("PATCH")
         .uri("/api/v1/tenants/alpha-academy")

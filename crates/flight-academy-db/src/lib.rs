@@ -11,6 +11,7 @@ pub mod audit;
 mod dek_wrappings;
 mod error;
 mod partitions;
+pub mod runtime_role;
 pub use partitions::{
     AUDIT_PARTITION_MONTHS_AHEAD, PARTITION_READY_HEADROOM, PARTITION_WARNING_HEADROOM,
     PartitionCoverage,
@@ -214,10 +215,6 @@ impl Db {
     ///
     /// `ctx` is set on the transaction (see [`audit::set_audit_context`]),
     /// and every audit row it appends is checked against it.
-    ///
-    /// The transaction runs on the pool's session role, not `begin_tenant`'s
-    /// `app_api`: the tenant mutations that run in it need that role (see
-    /// [`audit::verify_pool_role`]).
     pub(crate) async fn begin_audited(&self, ctx: audit::AuditContext) -> Result<Tx> {
         let mut tx = self
             .pool
@@ -270,15 +267,13 @@ impl Db {
         Ok(())
     }
 
-    /// Pre-flight the audit chain writer's pool-role invariant against
-    /// this pool. Acquires a connection and runs [`audit::verify_pool_role`]
-    /// against it — see that function for what is checked and why the
-    /// silent-failure mode (RLS without bypass) matters most. Intended
-    /// to be called once during the `serve` startup path, after
-    /// [`Db::migrate`] and before binding the listener.
-    pub async fn verify_audit_pool_role(&self) -> Result<()> {
+    /// Refuse to serve on a pool whose role could bypass row-level
+    /// security or the audit write functions. Acquires a connection and
+    /// runs [`runtime_role::verify_runtime_role`] on it; called once on
+    /// the `serve` startup path, before binding the listener.
+    pub async fn verify_runtime_role(&self) -> Result<()> {
         let mut conn = self.pool.acquire().await?;
-        audit::verify_pool_role(&mut conn).await
+        runtime_role::verify_runtime_role(&mut conn).await
     }
 
     /// Refuse a PostgreSQL server older than the oldest supported version,
@@ -295,16 +290,15 @@ impl Db {
 
     /// Begin a transaction with the active tenant context set.
     ///
-    /// The role (`app_api`) and `app.current_tenant` are both set with
-    /// transaction-local `set_config`, in one statement, so they reset at
-    /// commit or rollback and cannot leak to the next user of the pooled
-    /// connection. The role is what makes RLS apply; the setting is what the
-    /// `audit_events_context_read` policy reads.
+    /// `app.current_tenant` is set with a transaction-local `set_config`,
+    /// so it resets at commit or rollback and cannot leak to the next user
+    /// of the pooled connection. Row-level security applies because the
+    /// pool's role is `app_api` (see [`Db::verify_runtime_role`]); the
+    /// setting is what the `audit_events_context_read` policy reads.
     pub async fn begin_tenant(&self, tenant_id: TenantId) -> Result<TenantTx> {
         let mut tx = self.pool.begin().await?;
         sqlx::query!(
-            "SELECT set_config('role', 'app_api', true) AS role,
-                    set_config('app.current_tenant', $1, true) AS tenant",
+            "SELECT set_config('app.current_tenant', $1, true) AS tenant",
             tenant_id.as_uuid().to_string()
         )
         .fetch_one(&mut *tx)

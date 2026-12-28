@@ -316,56 +316,6 @@ pub async fn append_in_tx(
     })
 }
 
-/// Verify that the given connection's session role can drive the audit
-/// chain writer and the tenant mutations that run beside it. Designed to
-/// be called once at process startup against a connection acquired from
-/// the same pool the writer will use.
-///
-/// Three capabilities are checked, against `current_user` on `conn`:
-///
-/// 1. **EXECUTE** on `audit_lock_tip` and `audit_append`, the only way to
-///    append. Without it the first audited write fails; checking at
-///    startup turns that into refuse-to-start.
-/// 2. **SELECT** on `audit_events`, which the tenant audit count reads.
-/// 3. **RLS bypass** (`rolbypassrls OR rolsuper` on the row in `pg_roles`
-///    matching `current_user`). Audited tenant mutations run on the
-///    pool's session role, outside a tenant's row-level security scope.
-///    Role attributes do not inherit through `GRANT role TO role`, so
-///    only the role's own row matters.
-///
-/// Failures produce [`Error::AuditPoolRoleUnfit`] naming each missing
-/// capability, so the operator log line is actionable.
-pub async fn verify_pool_role(conn: &mut sqlx::PgConnection) -> Result<()> {
-    let row = sqlx::query!(
-        r#"SELECT
-             current_user::text AS "role!",
-             (has_function_privilege(current_user,
-                  'public.audit_lock_tip(text, uuid)', 'EXECUTE')
-              AND has_function_privilege(current_user,
-                  'public.audit_append(text, uuid, bigint, bytea, timestamptz, text, uuid, uuid, jsonb, bytea)',
-                  'EXECUTE')) AS "can_append!",
-             has_table_privilege(current_user, 'audit_events', 'SELECT') AS "can_select!",
-             COALESCE(
-                 (SELECT rolbypassrls OR rolsuper FROM pg_roles WHERE rolname = current_user),
-                 false
-             ) AS "bypasses_rls!""#
-    )
-    .fetch_one(&mut *conn)
-    .await?;
-    let (role, can_append, can_select, bypasses_rls) =
-        (row.role, row.can_append, row.can_select, row.bypasses_rls);
-
-    if can_append && can_select && bypasses_rls {
-        return Ok(());
-    }
-    Err(Error::AuditPoolRoleUnfit {
-        role,
-        can_append,
-        can_select,
-        bypasses_rls,
-    })
-}
-
 /// The persisted fields of one `audit_events` row that its hash covers.
 /// Fields are public so a verifier can build one from a stored row.
 #[derive(Debug, Clone, Copy)]

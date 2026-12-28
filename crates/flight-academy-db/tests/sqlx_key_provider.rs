@@ -34,7 +34,7 @@
 
 use flight_academy_db::SqlxKeyProvider;
 use flight_academy_store::{ControllerId, KeyProvider, MasterKek, StoreError};
-use flight_academy_test_support::{fresh_db, seed_tenant};
+use flight_academy_test_support::{TestDb, fresh_db, fresh_test_db, seed_tenant};
 use uuid::Uuid;
 
 fn master() -> MasterKek {
@@ -43,9 +43,9 @@ fn master() -> MasterKek {
 
 #[tokio::test]
 async fn generate_creates_active_version_1() {
-    let db = fresh_db().await;
+    let TestDb { api, admin: db } = fresh_test_db().await;
     let tenant = seed_tenant(&db, "ato-test", "ATO Test", "ato").await;
-    let kp = SqlxKeyProvider::new(db.pool().clone(), master());
+    let kp = SqlxKeyProvider::new(api.pool().clone(), master());
 
     let version = kp
         .generate_dek(ControllerId::Tenant(tenant.id.as_uuid()), "tenant_brand")
@@ -62,9 +62,9 @@ async fn generate_creates_active_version_1() {
 
 #[tokio::test]
 async fn generate_twice_without_rotation_fails() {
-    let db = fresh_db().await;
+    let TestDb { api, admin: db } = fresh_test_db().await;
     let tenant = seed_tenant(&db, "ato-twice", "ATO Twice", "ato").await;
-    let kp = SqlxKeyProvider::new(db.pool().clone(), master());
+    let kp = SqlxKeyProvider::new(api.pool().clone(), master());
     let controller = ControllerId::Tenant(tenant.id.as_uuid());
 
     kp.generate_dek(controller, "tenant_brand").await.unwrap();
@@ -77,9 +77,9 @@ async fn generate_twice_without_rotation_fails() {
 
 #[tokio::test]
 async fn rotate_creates_new_active_and_retires_old() {
-    let db = fresh_db().await;
+    let TestDb { api, admin: db } = fresh_test_db().await;
     let tenant = seed_tenant(&db, "ato-rotate", "ATO Rotate", "ato").await;
-    let kp = SqlxKeyProvider::new(db.pool().clone(), master());
+    let kp = SqlxKeyProvider::new(api.pool().clone(), master());
     let controller = ControllerId::Tenant(tenant.id.as_uuid());
 
     kp.generate_dek(controller, "tenant_brand").await.unwrap();
@@ -127,9 +127,9 @@ async fn rotate_creates_new_active_and_retires_old() {
 
 #[tokio::test]
 async fn rotate_without_prior_generation_fails() {
-    let db = fresh_db().await;
+    let TestDb { api, admin: db } = fresh_test_db().await;
     let tenant = seed_tenant(&db, "ato-norotate", "ATO NoRotate", "ato").await;
-    let kp = SqlxKeyProvider::new(db.pool().clone(), master());
+    let kp = SqlxKeyProvider::new(api.pool().clone(), master());
 
     let err = kp
         .rotate_dek(ControllerId::Tenant(tenant.id.as_uuid()), "tenant_brand")
@@ -140,9 +140,9 @@ async fn rotate_without_prior_generation_fails() {
 
 #[tokio::test]
 async fn shred_removes_retired_version() {
-    let db = fresh_db().await;
+    let TestDb { api, admin: db } = fresh_test_db().await;
     let tenant = seed_tenant(&db, "ato-shred", "ATO Shred", "ato").await;
-    let kp = SqlxKeyProvider::new(db.pool().clone(), master());
+    let kp = SqlxKeyProvider::new(api.pool().clone(), master());
     let controller = ControllerId::Tenant(tenant.id.as_uuid());
 
     kp.generate_dek(controller, "tenant_brand").await.unwrap();
@@ -177,9 +177,9 @@ async fn shred_removes_retired_version() {
 
 #[tokio::test]
 async fn shred_refuses_active_version() {
-    let db = fresh_db().await;
+    let TestDb { api, admin: db } = fresh_test_db().await;
     let tenant = seed_tenant(&db, "ato-shred-active", "ATO ShredActive", "ato").await;
-    let kp = SqlxKeyProvider::new(db.pool().clone(), master());
+    let kp = SqlxKeyProvider::new(api.pool().clone(), master());
     let controller = ControllerId::Tenant(tenant.id.as_uuid());
 
     kp.generate_dek(controller, "tenant_brand").await.unwrap();
@@ -194,10 +194,10 @@ async fn shred_refuses_active_version() {
 async fn cross_tenant_dek_isolation() {
     // ADR-012 §A controller-owner rule at the SQL layer: two distinct
     // tenants get distinct wrappings and distinct DEKs.
-    let db = fresh_db().await;
+    let TestDb { api, admin: db } = fresh_test_db().await;
     let tenant_a = seed_tenant(&db, "ato-iso-a", "Iso A", "ato").await;
     let tenant_b = seed_tenant(&db, "ato-iso-b", "Iso B", "ato").await;
-    let kp = SqlxKeyProvider::new(db.pool().clone(), master());
+    let kp = SqlxKeyProvider::new(api.pool().clone(), master());
 
     kp.generate_dek(ControllerId::Tenant(tenant_a.id.as_uuid()), "tenant_brand")
         .await
@@ -220,8 +220,8 @@ async fn cross_tenant_dek_isolation() {
 
 #[tokio::test]
 async fn user_controller_kind_rejected_with_structured_error() {
-    let db = fresh_db().await;
-    let kp = SqlxKeyProvider::new(db.pool().clone(), master());
+    let TestDb { api, .. } = fresh_test_db().await;
+    let kp = SqlxKeyProvider::new(api.pool().clone(), master());
 
     let err = kp
         .generate_dek(ControllerId::User(Uuid::nil()), "default")
@@ -236,9 +236,9 @@ async fn tenant_erasure_cascades_to_dek_wrappings() {
     // tenants row cascades to every tenant_dek_wrappings row for that
     // tenant. Verifies crypto-shred works as a single transaction
     // rather than requiring application-layer enumeration.
-    let db = fresh_db().await;
+    let TestDb { api, admin: db } = fresh_test_db().await;
     let tenant = seed_tenant(&db, "ato-erase", "ATO Erase", "ato").await;
-    let kp = SqlxKeyProvider::new(db.pool().clone(), master());
+    let kp = SqlxKeyProvider::new(api.pool().clone(), master());
     let controller = ControllerId::Tenant(tenant.id.as_uuid());
 
     // Seed multiple versions across two record_kinds so the cascade
@@ -310,8 +310,8 @@ async fn state_invariant_rejects_active_with_retired_at() {
 
 #[tokio::test]
 async fn fk_to_tenants_rejects_unknown_tenant() {
-    let db = fresh_db().await;
-    let kp = SqlxKeyProvider::new(db.pool().clone(), master());
+    let TestDb { api, .. } = fresh_test_db().await;
+    let kp = SqlxKeyProvider::new(api.pool().clone(), master());
 
     // A tenant id that doesn't exist in tenants(id) must be rejected
     // by the FK constraint, surfaced via the storage error variant.
@@ -335,9 +335,9 @@ async fn active_dek_for_uninitialised_pair_returns_no_active_dek() {
     // returns NoActiveDek, not a Storage error or a panic. This is the
     // shape callers branch on to decide whether to seed the controller
     // before retrying.
-    let db = fresh_db().await;
+    let TestDb { api, admin: db } = fresh_test_db().await;
     let tenant = seed_tenant(&db, "ato-fresh", "ATO Fresh", "ato").await;
-    let kp = SqlxKeyProvider::new(db.pool().clone(), master());
+    let kp = SqlxKeyProvider::new(api.pool().clone(), master());
 
     let err = kp
         .active_dek_for(ControllerId::Tenant(tenant.id.as_uuid()), "tenant_brand")
@@ -348,9 +348,9 @@ async fn active_dek_for_uninitialised_pair_returns_no_active_dek() {
 
 #[tokio::test]
 async fn dek_at_unknown_version_returns_no_such_version() {
-    let db = fresh_db().await;
+    let TestDb { api, admin: db } = fresh_test_db().await;
     let tenant = seed_tenant(&db, "ato-noversion", "ATO NoVersion", "ato").await;
-    let kp = SqlxKeyProvider::new(db.pool().clone(), master());
+    let kp = SqlxKeyProvider::new(api.pool().clone(), master());
     let controller = ControllerId::Tenant(tenant.id.as_uuid());
 
     kp.generate_dek(controller, "tenant_brand").await.unwrap();
@@ -368,9 +368,9 @@ async fn shred_unknown_version_returns_no_such_version() {
     // Distinguishable from CannotShredActiveDek — operator
     // tooling needs to know whether the version was active, retired,
     // or never existed.
-    let db = fresh_db().await;
+    let TestDb { api, admin: db } = fresh_test_db().await;
     let tenant = seed_tenant(&db, "ato-noshred", "ATO NoShred", "ato").await;
-    let kp = SqlxKeyProvider::new(db.pool().clone(), master());
+    let kp = SqlxKeyProvider::new(api.pool().clone(), master());
     let controller = ControllerId::Tenant(tenant.id.as_uuid());
 
     kp.generate_dek(controller, "tenant_brand").await.unwrap();
@@ -392,10 +392,10 @@ async fn tenant_b_cannot_observe_tenant_a_active_dek() {
     // tenant's wrapping. This is the SQL-level counterpart to
     // `cross_tenant_dek_isolation` (which only verifies the bytes
     // differ; this verifies absence-of-leakage).
-    let db = fresh_db().await;
+    let TestDb { api, admin: db } = fresh_test_db().await;
     let tenant_a = seed_tenant(&db, "ato-leak-a", "Leak A", "ato").await;
     let tenant_b = seed_tenant(&db, "ato-leak-b", "Leak B", "ato").await;
-    let kp = SqlxKeyProvider::new(db.pool().clone(), master());
+    let kp = SqlxKeyProvider::new(api.pool().clone(), master());
 
     kp.generate_dek(ControllerId::Tenant(tenant_a.id.as_uuid()), "tenant_brand")
         .await
@@ -415,9 +415,9 @@ async fn cross_record_kind_isolation_at_sql_layer() {
     // lookup under "safety", even for the same controller. Mirrors
     // the InMemoryKeyProvider test of the same property, ensuring the
     // SQL impl uses record_kind in its WHERE clauses correctly.
-    let db = fresh_db().await;
+    let TestDb { api, admin: db } = fresh_test_db().await;
     let tenant = seed_tenant(&db, "ato-recordkind", "ATO RecordKind", "ato").await;
-    let kp = SqlxKeyProvider::new(db.pool().clone(), master());
+    let kp = SqlxKeyProvider::new(api.pool().clone(), master());
     let controller = ControllerId::Tenant(tenant.id.as_uuid());
 
     kp.generate_dek(controller, "default").await.unwrap();
@@ -438,9 +438,9 @@ async fn corrupted_wrapped_bytes_in_db_surface_as_decrypt_failure() {
     // restore, etc.), the unwrap operation must fail the AEAD tag
     // check rather than return spurious bytes. Surfaces as
     // `StoreError::Decrypt` per the AEAD contract (ADR-022 §C).
-    let db = fresh_db().await;
+    let TestDb { api, admin: db } = fresh_test_db().await;
     let tenant = seed_tenant(&db, "ato-tamper", "ATO Tamper", "ato").await;
-    let kp = SqlxKeyProvider::new(db.pool().clone(), master());
+    let kp = SqlxKeyProvider::new(api.pool().clone(), master());
     let controller = ControllerId::Tenant(tenant.id.as_uuid());
 
     kp.generate_dek(controller, "tenant_brand").await.unwrap();
@@ -509,10 +509,10 @@ async fn concurrent_shred_and_rotate_serialise_via_row_lock() {
     // The test seeds v1 (retired) + v2 (active) and races `shred_dek
     // (v1)` against `rotate_dek`. Both must succeed: shred removes
     // the retired v1, rotate retires v2 and inserts v3.
-    let db = fresh_db().await;
+    let TestDb { api, admin: db } = fresh_test_db().await;
     let tenant = seed_tenant(&db, "ato-shredrace", "ATO ShredRace", "ato").await;
-    let kp_a = SqlxKeyProvider::new(db.pool().clone(), master());
-    let kp_b = SqlxKeyProvider::new(db.pool().clone(), master());
+    let kp_a = SqlxKeyProvider::new(api.pool().clone(), master());
+    let kp_b = SqlxKeyProvider::new(api.pool().clone(), master());
     let controller = ControllerId::Tenant(tenant.id.as_uuid());
 
     kp_a.generate_dek(controller, "tenant_brand").await.unwrap();
@@ -559,10 +559,10 @@ async fn concurrent_generate_race_loses_to_partial_unique_index() {
     // structural guard. The app-layer EXISTS check is a usability
     // niceness (returns a clean AlreadyActiveDek when it fires) but
     // is not the safety mechanism — the index is.
-    let db = fresh_db().await;
+    let TestDb { api, admin: db } = fresh_test_db().await;
     let tenant = seed_tenant(&db, "ato-race", "ATO Race", "ato").await;
-    let kp_a = SqlxKeyProvider::new(db.pool().clone(), master());
-    let kp_b = SqlxKeyProvider::new(db.pool().clone(), master());
+    let kp_a = SqlxKeyProvider::new(api.pool().clone(), master());
+    let kp_b = SqlxKeyProvider::new(api.pool().clone(), master());
     let controller = ControllerId::Tenant(tenant.id.as_uuid());
 
     let (a, b) = tokio::join!(

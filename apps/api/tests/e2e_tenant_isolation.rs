@@ -18,20 +18,21 @@ use flight_academy_api::{AppConfig, AuditKey};
 use flight_academy_auth::ActorClass;
 use flight_academy_core::TenantId;
 use flight_academy_test_support::{
-    fresh_db, member_subject, seed_tenant, seed_tenant_audit_events, tenant_admin_subject,
+    TestDb, fresh_test_db, member_subject, seed_tenant, seed_tenant_audit_events,
+    tenant_admin_subject,
 };
 use http_body_util::BodyExt;
 use tower::ServiceExt;
 
 #[tokio::test]
 async fn audit_count_tenant_match_serves_count() {
-    let db = fresh_db().await;
+    let TestDb { api, admin: db } = fresh_test_db().await;
     let alpha = seed_tenant(&db, "alpha-academy", "Alpha Academy", "ato").await;
     let bravo = seed_tenant(&db, "bravo-flight", "Bravo Flight", "part_145").await;
     seed_tenant_audit_events(&db, alpha.id, 3).await;
     seed_tenant_audit_events(&db, bravo.id, 2).await;
 
-    let app = flight_academy_api::app_for_test().layer(Extension(db));
+    let app = flight_academy_api::app_for_test().layer(Extension(api));
 
     let mut req = Request::builder()
         .uri("/api/v1/tenants/alpha-academy/audit-events/count")
@@ -49,13 +50,13 @@ async fn audit_count_tenant_match_serves_count() {
 
 #[tokio::test]
 async fn audit_count_other_tenant_is_not_found() {
-    let db = fresh_db().await;
+    let TestDb { api, admin: db } = fresh_test_db().await;
     let alpha = seed_tenant(&db, "alpha-academy", "Alpha Academy", "ato").await;
     let bravo = seed_tenant(&db, "bravo-flight", "Bravo Flight", "part_145").await;
     seed_tenant_audit_events(&db, alpha.id, 1).await;
     seed_tenant_audit_events(&db, bravo.id, 1).await;
 
-    let app = flight_academy_api::app_for_test().layer(Extension(db));
+    let app = flight_academy_api::app_for_test().layer(Extension(api));
 
     // Subject is alpha; path is bravo. Bravo exists, but it is not visible
     // to alpha, so the slug does not resolve (ADR-033).
@@ -71,9 +72,9 @@ async fn audit_count_other_tenant_is_not_found() {
 
 #[tokio::test]
 async fn audit_count_unknown_slug_is_not_found() {
-    let db = fresh_db().await;
+    let TestDb { api, .. } = fresh_test_db().await;
     // No seeded tenants — every slug resolves to None.
-    let app = flight_academy_api::app_for_test().layer(Extension(db));
+    let app = flight_academy_api::app_for_test().layer(Extension(api));
 
     let mut req = Request::builder()
         .uri("/api/v1/tenants/no-such-tenant/audit-events/count")
@@ -88,9 +89,9 @@ async fn audit_count_unknown_slug_is_not_found() {
 
 #[tokio::test]
 async fn tenant_get_owner_sees_profile() {
-    let db = fresh_db().await;
+    let TestDb { api, admin: db } = fresh_test_db().await;
     let alpha = seed_tenant(&db, "alpha-academy", "Alpha Academy", "ato").await;
-    let app = flight_academy_api::app_for_test().layer(Extension(db));
+    let app = flight_academy_api::app_for_test().layer(Extension(api));
 
     let mut req = Request::builder()
         .uri("/api/v1/tenants/alpha-academy")
@@ -116,10 +117,10 @@ async fn tenant_get_owner_sees_profile() {
 
 #[tokio::test]
 async fn tenant_get_other_tenant_is_not_found() {
-    let db = fresh_db().await;
+    let TestDb { api, admin: db } = fresh_test_db().await;
     let alpha = seed_tenant(&db, "alpha-academy", "Alpha Academy", "ato").await;
     let _bravo = seed_tenant(&db, "bravo-flight", "Bravo Flight", "part_145").await;
-    let app = flight_academy_api::app_for_test().layer(Extension(db));
+    let app = flight_academy_api::app_for_test().layer(Extension(api));
 
     let mut req = Request::builder()
         .uri("/api/v1/tenants/bravo-flight")
@@ -137,10 +138,10 @@ async fn tenant_get_other_tenant_is_not_found() {
 /// caller which slugs exist (ADR-033).
 #[tokio::test]
 async fn other_tenant_and_unknown_slug_get_identical_responses() {
-    let db = fresh_db().await;
+    let TestDb { api, admin: db } = fresh_test_db().await;
     let alpha = seed_tenant(&db, "alpha-academy", "Alpha Academy", "ato").await;
     let _bravo = seed_tenant(&db, "bravo-flight", "Bravo Flight", "part_145").await;
-    let app = flight_academy_api::app_for_test().layer(Extension(db));
+    let app = flight_academy_api::app_for_test().layer(Extension(api));
 
     let mut responses = Vec::new();
     for slug in ["bravo-flight", "no-such-tenant"] {
@@ -167,9 +168,9 @@ async fn other_tenant_and_unknown_slug_get_identical_responses() {
 /// policy refuses the action.
 #[tokio::test]
 async fn staff_cannot_use_the_product_api() {
-    let db = fresh_db().await;
+    let TestDb { api, admin: db } = fresh_test_db().await;
     let alpha = seed_tenant(&db, "alpha-academy", "Alpha Academy", "ato").await;
-    let app = flight_academy_api::app_for_test().layer(Extension(db));
+    let app = flight_academy_api::app_for_test().layer(Extension(api));
 
     for (tenant_id, expected) in [
         (None, StatusCode::NOT_FOUND),
@@ -194,9 +195,9 @@ async fn staff_cannot_use_the_product_api() {
 /// subject records as the system.
 #[tokio::test]
 async fn staff_and_system_denies_are_recorded_on_their_own_user_chain() {
-    let db = fresh_db().await;
+    let TestDb { api, admin: db } = fresh_test_db().await;
     let alpha = seed_tenant(&db, "alpha-academy", "Alpha Academy", "ato").await;
-    let app = flight_academy_api::app_for_test().layer(Extension(db.clone()));
+    let app = flight_academy_api::app_for_test().layer(Extension(api));
 
     for class in [ActorClass::Staff, ActorClass::System] {
         for (tenant_id, expected) in [
@@ -243,8 +244,8 @@ async fn staff_and_system_denies_are_recorded_on_their_own_user_chain() {
 
 #[tokio::test]
 async fn tenant_get_unknown_slug_is_not_found() {
-    let db = fresh_db().await;
-    let app = flight_academy_api::app_for_test().layer(Extension(db));
+    let TestDb { api, .. } = fresh_test_db().await;
+    let app = flight_academy_api::app_for_test().layer(Extension(api));
 
     let mut req = Request::builder()
         .uri("/api/v1/tenants/nope")
@@ -259,9 +260,9 @@ async fn tenant_get_unknown_slug_is_not_found() {
 
 #[tokio::test]
 async fn tenant_patch_admin_updates_name() {
-    let db = fresh_db().await;
+    let TestDb { api, admin: db } = fresh_test_db().await;
     let alpha = seed_tenant(&db, "alpha-academy", "Alpha Academy", "ato").await;
-    let app = flight_academy_api::app_for_test().layer(Extension(db.clone()));
+    let app = flight_academy_api::app_for_test().layer(Extension(api));
 
     let subject = tenant_admin_subject(alpha.id);
     let user_id = subject.user_id;
@@ -299,9 +300,9 @@ async fn tenant_patch_admin_updates_name() {
 
 #[tokio::test]
 async fn tenant_patch_noop_does_not_audit() {
-    let db = fresh_db().await;
+    let TestDb { api, admin: db } = fresh_test_db().await;
     let alpha = seed_tenant(&db, "alpha-academy", "Alpha Academy", "ato").await;
-    let app = flight_academy_api::app_for_test().layer(Extension(db.clone()));
+    let app = flight_academy_api::app_for_test().layer(Extension(api));
 
     let mut req = Request::builder()
         .method("PATCH")
@@ -326,9 +327,9 @@ async fn tenant_patch_noop_does_not_audit() {
 
 #[tokio::test]
 async fn tenant_patch_non_admin_is_forbidden() {
-    let db = fresh_db().await;
+    let TestDb { api, admin: db } = fresh_test_db().await;
     let alpha = seed_tenant(&db, "alpha-academy", "Alpha Academy", "ato").await;
-    let app = flight_academy_api::app_for_test().layer(Extension(db));
+    let app = flight_academy_api::app_for_test().layer(Extension(api));
 
     let mut req = Request::builder()
         .method("PATCH")
@@ -345,10 +346,10 @@ async fn tenant_patch_non_admin_is_forbidden() {
 
 #[tokio::test]
 async fn tenant_patch_cross_tenant_is_not_found() {
-    let db = fresh_db().await;
+    let TestDb { api, admin: db } = fresh_test_db().await;
     let alpha = seed_tenant(&db, "alpha-academy", "Alpha Academy", "ato").await;
     let _bravo = seed_tenant(&db, "bravo-flight", "Bravo Flight", "part_145").await;
-    let app = flight_academy_api::app_for_test().layer(Extension(db));
+    let app = flight_academy_api::app_for_test().layer(Extension(api));
 
     // Subject is tenant-admin of alpha but patching bravo, which it cannot
     // see: the role does not reach another tenant.
@@ -366,9 +367,9 @@ async fn tenant_patch_cross_tenant_is_not_found() {
 
 #[tokio::test]
 async fn tenant_patch_invalid_name_is_bad_request() {
-    let db = fresh_db().await;
+    let TestDb { api, admin: db } = fresh_test_db().await;
     let alpha = seed_tenant(&db, "alpha-academy", "Alpha Academy", "ato").await;
-    let app = flight_academy_api::app_for_test().layer(Extension(db));
+    let app = flight_academy_api::app_for_test().layer(Extension(api));
 
     // Empty name fails the 1..=200 length check at the handler boundary.
     let mut req = Request::builder()
@@ -385,9 +386,9 @@ async fn tenant_patch_invalid_name_is_bad_request() {
 
 #[tokio::test]
 async fn tenant_delete_admin_soft_deletes_and_audits() {
-    let db = fresh_db().await;
+    let TestDb { api, admin: db } = fresh_test_db().await;
     let alpha = seed_tenant(&db, "alpha-academy", "Alpha Academy", "ato").await;
-    let app = flight_academy_api::app_for_test().layer(Extension(db.clone()));
+    let app = flight_academy_api::app_for_test().layer(Extension(api));
 
     let mut req = Request::builder()
         .method("DELETE")
@@ -434,9 +435,9 @@ async fn tenant_delete_admin_soft_deletes_and_audits() {
 
 #[tokio::test]
 async fn tenant_delete_missing_reason_is_bad_request() {
-    let db = fresh_db().await;
+    let TestDb { api, admin: db } = fresh_test_db().await;
     let alpha = seed_tenant(&db, "alpha-academy", "Alpha Academy", "ato").await;
-    let app = flight_academy_api::app_for_test().layer(Extension(db));
+    let app = flight_academy_api::app_for_test().layer(Extension(api));
 
     let mut req = Request::builder()
         .method("DELETE")
@@ -452,9 +453,9 @@ async fn tenant_delete_missing_reason_is_bad_request() {
 
 #[tokio::test]
 async fn tenant_delete_oversized_reason_is_bad_request() {
-    let db = fresh_db().await;
+    let TestDb { api, admin: db } = fresh_test_db().await;
     let alpha = seed_tenant(&db, "alpha-academy", "Alpha Academy", "ato").await;
-    let app = flight_academy_api::app_for_test().layer(Extension(db));
+    let app = flight_academy_api::app_for_test().layer(Extension(api));
 
     // 1001-char string exceeds the 1000-char cap.
     let oversized = "x".repeat(1001);
@@ -480,9 +481,9 @@ async fn tenant_patch_on_soft_deleted_tenant_is_not_found() {
     // `try_tenant_patch_once`'s `fetch_optional` + `Option<None>` arm —
     // not directly exercised here (would need coordinated two-task
     // sequencing), but the end-state contract is the same.
-    let db = fresh_db().await;
+    let TestDb { api, admin: db } = fresh_test_db().await;
     let alpha = seed_tenant(&db, "alpha-academy", "Alpha Academy", "ato").await;
-    let app = flight_academy_api::app_for_test().layer(Extension(db.clone()));
+    let app = flight_academy_api::app_for_test().layer(Extension(api));
 
     sqlx::query("UPDATE tenants SET deleted_at = now(), deletion_reason = 'test' WHERE id = $1")
         .bind(alpha.id)
@@ -504,9 +505,9 @@ async fn tenant_patch_on_soft_deleted_tenant_is_not_found() {
 
 #[tokio::test]
 async fn tenant_delete_non_admin_is_forbidden() {
-    let db = fresh_db().await;
+    let TestDb { api, admin: db } = fresh_test_db().await;
     let alpha = seed_tenant(&db, "alpha-academy", "Alpha Academy", "ato").await;
-    let app = flight_academy_api::app_for_test().layer(Extension(db));
+    let app = flight_academy_api::app_for_test().layer(Extension(api));
 
     let mut req = Request::builder()
         .method("DELETE")
@@ -522,8 +523,8 @@ async fn tenant_delete_non_admin_is_forbidden() {
 
 #[tokio::test]
 async fn healthz_needs_no_subject() {
-    let db = fresh_db().await;
-    let app = flight_academy_api::app_for_test().layer(Extension(db));
+    let TestDb { api, .. } = fresh_test_db().await;
+    let app = flight_academy_api::app_for_test().layer(Extension(api));
 
     let req = Request::builder()
         .uri("/healthz")
@@ -565,10 +566,10 @@ fn app_with_known_key(db: &flight_academy_db::Db) -> (axum::Router, AuditKey) {
 /// target's chain.
 #[tokio::test]
 async fn not_found_lookups_are_recorded_alike_on_the_callers_chain() {
-    let db = fresh_db().await;
+    let TestDb { api, admin: db } = fresh_test_db().await;
     let alpha = seed_tenant(&db, "alpha-academy", "Alpha Academy", "ato").await;
     let bravo = seed_tenant(&db, "bravo-flight", "Bravo Flight", "part_145").await;
-    let (app, key) = app_with_known_key(&db);
+    let (app, key) = app_with_known_key(&api);
 
     for slug in ["bravo-flight", "no-such-tenant"] {
         let mut req = Request::builder()
@@ -601,9 +602,9 @@ async fn not_found_lookups_are_recorded_alike_on_the_callers_chain() {
 /// A policy Deny on a visible tenant is recorded with the policy's reason.
 #[tokio::test]
 async fn policy_denies_are_recorded_with_their_reason() {
-    let db = fresh_db().await;
+    let TestDb { api, admin: db } = fresh_test_db().await;
     let alpha = seed_tenant(&db, "alpha-academy", "Alpha Academy", "ato").await;
-    let (app, key) = app_with_known_key(&db);
+    let (app, key) = app_with_known_key(&api);
 
     let mut req = Request::builder()
         .method("PATCH")
@@ -632,9 +633,9 @@ async fn policy_denies_are_recorded_with_their_reason() {
 /// malformed, so free text a caller types does not reach the audit chain.
 #[tokio::test]
 async fn malformed_keys_are_not_copied_into_the_audit_chain() {
-    let db = fresh_db().await;
+    let TestDb { api, admin: db } = fresh_test_db().await;
     let alpha = seed_tenant(&db, "alpha-academy", "Alpha Academy", "ato").await;
-    let app = flight_academy_api::app_for_test().layer(Extension(db.clone()));
+    let app = flight_academy_api::app_for_test().layer(Extension(api));
 
     let mut req = Request::builder()
         .uri("/api/v1/tenants/jane.doe@example.com")
