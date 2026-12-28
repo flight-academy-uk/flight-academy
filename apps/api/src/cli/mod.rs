@@ -41,8 +41,12 @@ enum Command {
     Serve(ServeArgs),
     /// Emit the OpenAPI document as pretty JSON to stdout.
     EmitSpec,
-    /// Apply pending database migrations.
+    /// Apply pending database migrations, then create any missing audit
+    /// partitions. Uses migration credentials.
     Migrate(DatabaseArgs),
+    /// Create any missing audit partitions ahead of time, as a scheduled
+    /// job. Uses migration credentials; exits non-zero on failure.
+    EnsurePartitions(DatabaseArgs),
 }
 
 #[derive(Args)]
@@ -153,6 +157,7 @@ pub async fn run() -> Result<()> {
         None => serve(ServeArgs::from_env()).await,
         Some(Command::EmitSpec) => emit_spec(),
         Some(Command::Migrate(args)) => migrate(args).await,
+        Some(Command::EnsurePartitions(args)) => ensure_partitions(args).await,
     }
 }
 
@@ -203,11 +208,10 @@ async fn serve(args: ServeArgs) -> Result<()> {
     // Refuse to start with a pool role that cannot drive the audit chain
     // writer; see `flight_academy_db::audit::verify_pool_role`.
     db.verify_audit_pool_role().await?;
-    // Audit partitions: create any missing ones now, refusing to start if
-    // that fails, then keep them topped up once a day.
-    let created = ensure_audit_partitions(&db, STARTUP_ATTEMPTS).await?;
-    tracing::info!(created, "audit partitions ensured");
-    tokio::spawn(keep_audit_partitions(db.clone()));
+    // Audit partitions are created by `migrate` and `ensure-partitions`,
+    // never by the API. Watch their coverage once a day and say when it
+    // runs short; `/readyz` fails only when it is about to run out.
+    tokio::spawn(watch_audit_partitions(db.clone()));
 
     let listener = tokio::net::TcpListener::bind(args.bind_addr).await?;
     tracing::info!(addr = %args.bind_addr, "flight-academy listening");
@@ -235,43 +239,66 @@ async fn serve(args: ServeArgs) -> Result<()> {
     Ok(())
 }
 
-async fn migrate(args: DatabaseArgs) -> Result<()> {
-    init_tracing();
-
-    // No statement timeout here: a migration may legitimately run long.
-    let pool = PoolSettings {
+/// Pool for the migration-credential commands. No statement timeout: a
+/// migration may legitimately run long.
+fn migration_pool() -> PoolSettings {
+    PoolSettings {
         max_connections: 1,
         acquire_timeout: Duration::from_secs(30),
         idle_timeout: Duration::from_secs(300),
         max_lifetime: Duration::from_secs(1800),
         statement_timeout: None,
-    };
-    let db = flight_academy_db::Db::connect(&args.database_url, &pool).await?;
+    }
+}
+
+async fn migrate(args: DatabaseArgs) -> Result<()> {
+    init_tracing();
+
+    let db = flight_academy_db::Db::connect(&args.database_url, &migration_pool()).await?;
     db.migrate().await?;
     tracing::info!("migrations applied");
+    match ensure_audit_partitions(&db).await {
+        Ok(created) => tracing::info!(created, "audit partitions ensured"),
+        // The migrations are applied; a deploy need not stop for this
+        // while partitions still reach far enough ahead.
+        Err(err)
+            if db
+                .audit_partition_coverage()
+                .await
+                .is_ok_and(|c| c.is_ready(time::OffsetDateTime::now_utc())) =>
+        {
+            tracing::warn!(%err, "could not ensure audit partitions; coverage is still sufficient");
+        }
+        Err(err) => return Err(err.into()),
+    }
     Ok(())
 }
 
-/// How many months ahead audit partitions are created.
-const PARTITION_MONTHS_AHEAD: i32 = 3;
+async fn ensure_partitions(args: DatabaseArgs) -> Result<()> {
+    init_tracing();
+    let db = flight_academy_db::Db::connect(&args.database_url, &migration_pool()).await?;
+    let created = ensure_audit_partitions(&db).await?;
+    tracing::info!(created, "audit partitions ensured");
+    Ok(())
+}
 
-/// Attempts at startup and on each daily run. Creating a partition gives
-/// up quickly when another session holds a lock on `audit_events`, so a
-/// failed attempt is retried after [`RETRY_DELAY`].
-const STARTUP_ATTEMPTS: u32 = 5;
-const DAILY_ATTEMPTS: u32 = 12;
+/// Attempts at creating partitions. Creation gives up quickly when another
+/// session holds a lock on `audit_events`, so a failed attempt is retried
+/// after [`RETRY_DELAY`].
+const PARTITION_ATTEMPTS: u32 = 5;
 const RETRY_DELAY: Duration = Duration::from_secs(10);
 
-/// Create missing audit partitions, retrying up to `attempts` times.
-async fn ensure_audit_partitions(
-    db: &flight_academy_db::Db,
-    attempts: u32,
-) -> flight_academy_db::Result<i32> {
+/// Create missing audit partitions, retrying up to [`PARTITION_ATTEMPTS`]
+/// times.
+async fn ensure_audit_partitions(db: &flight_academy_db::Db) -> flight_academy_db::Result<i32> {
     let mut attempt = 1;
     loop {
-        match db.ensure_audit_partitions(PARTITION_MONTHS_AHEAD).await {
+        match db
+            .ensure_audit_partitions(flight_academy_db::AUDIT_PARTITION_MONTHS_AHEAD)
+            .await
+        {
             Ok(created) => return Ok(created),
-            Err(err) if attempt < attempts => {
+            Err(err) if attempt < PARTITION_ATTEMPTS => {
                 tracing::warn!(%err, attempt, "could not ensure audit partitions; retrying");
                 tokio::time::sleep(RETRY_DELAY).await;
                 attempt += 1;
@@ -281,18 +308,24 @@ async fn ensure_audit_partitions(
     }
 }
 
-/// Re-run partition creation once a day for the life of the process. A
-/// run that fails after its retries is logged as an error and tried again
-/// the next day; readiness (`/readyz`) turns red well before the
-/// partitions run out.
-async fn keep_audit_partitions(db: flight_academy_db::Db) {
+/// Read partition coverage once a day for the life of the process and log
+/// when it needs attention. Reads only; never creates anything.
+async fn watch_audit_partitions(db: flight_academy_db::Db) {
     let mut daily = tokio::time::interval(Duration::from_secs(24 * 60 * 60));
-    daily.tick().await; // The first tick is immediate; startup already ran it.
     loop {
         daily.tick().await;
-        match ensure_audit_partitions(&db, DAILY_ATTEMPTS).await {
-            Ok(created) => tracing::info!(created, "audit partitions ensured"),
-            Err(err) => tracing::error!(%err, "could not ensure audit partitions"),
+        let now = time::OffsetDateTime::now_utc();
+        match db.audit_partition_coverage().await {
+            Ok(coverage) if !coverage.is_ready(now) => tracing::error!(
+                covered_until = %coverage.covered_until(now),
+                "audit partitions are about to run out; run ensure-partitions"
+            ),
+            Ok(coverage) if coverage.needs_attention(now) => tracing::warn!(
+                covered_until = %coverage.covered_until(now),
+                "audit partitions are running short; check the ensure-partitions job"
+            ),
+            Ok(_) => {}
+            Err(err) => tracing::error!(%err, "could not read audit partition coverage"),
         }
     }
 }

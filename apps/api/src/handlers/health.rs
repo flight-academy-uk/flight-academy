@@ -32,9 +32,12 @@ pub async fn healthz() -> Json<HealthResponse> {
 
 /// Readiness probe, for the orchestrator inside the cluster; not routed
 /// at the edge. `200` when the audit partitions cover at least
-/// [`flight_academy_db::MIN_PARTITION_HEADROOM`] ahead without a gap, so
-/// audited writes will not fail for want of a partition; `503` otherwise,
-/// including when the database cannot be read. The `503` body is the
+/// [`flight_academy_db::PARTITION_READY_HEADROOM`] ahead without a gap, so
+/// audited writes are not about to fail for want of a partition; `503`
+/// otherwise, including when the database cannot be read. Every instance
+/// reads the same partitions, so the threshold is short: shortfalls
+/// before that are reported by `serve`'s daily warning, not by taking
+/// the service out of rotation. The `503` body is the
 /// standard problem document and does not say why.
 #[utoipa::path(
     get,

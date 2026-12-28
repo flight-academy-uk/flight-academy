@@ -11,7 +11,10 @@ pub mod audit;
 mod dek_wrappings;
 mod error;
 mod partitions;
-pub use partitions::{MIN_PARTITION_HEADROOM, PartitionCoverage};
+pub use partitions::{
+    AUDIT_PARTITION_MONTHS_AHEAD, PARTITION_READY_HEADROOM, PARTITION_WARNING_HEADROOM,
+    PartitionCoverage,
+};
 mod tenants;
 
 pub use audit::{AuditEvent, Chain};

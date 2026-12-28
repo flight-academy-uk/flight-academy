@@ -5,20 +5,25 @@
 -- from from_month's month through months_ahead months after it that has no
 -- attached partition, each with explicit UTC bounds and its own TRUNCATE
 -- guard (TRUNCATE triggers are not cloned onto partitions), and returns how
--- many it created. Only the owner can call it; tests use it with a fixed
--- month. audit_ensure_partitions(months_ahead) anchors it at today's UTC
--- date and is the only one the API may execute.
+-- many it created. audit_ensure_partitions(months_ahead) anchors it at
+-- today's UTC date. Only the owner, app_migrator, may execute either: the
+-- migrate command and a scheduled ensure-partitions run call them as
+-- app_migrator (ADR-009 §E), so the API roles hold no DDL, direct or
+-- through these functions (ADR-002 §F, ADR-003 §C).
 --
 -- A month counts as present only when a partition of audit_events with
 -- that month's name is attached. A table of that name that is not attached
--- is an error, not a month to skip. Callers are serialised by an advisory
--- lock, so concurrent calls do not race to create the same table.
+-- is an error, not a month to skip. An advisory lock stops concurrent
+-- calls racing to create the same table: a call that finds it held returns
+-- 0 at once, as the holder is already doing the work.
 -- Creating a partition takes an ACCESS EXCLUSIVE lock on audit_events;
 -- lock_timeout makes the call give up instead of holding audited writes
 -- behind a long-running reader, and the caller retries.
 --
--- Both functions are SECURITY DEFINER, owned by app_migrator, with a
--- pinned search_path and schema-qualified names. Table names are built
+-- Both functions are SECURITY DEFINER, owned by app_migrator, so a
+-- superuser or a member of app_migrator calling them still creates
+-- partitions owned by app_migrator; search_path is pinned and every name
+-- schema-qualified. Table names are built
 -- only from the computed month, and months_ahead is bounded.
 
 CREATE FUNCTION public.audit_ensure_partitions_from(
@@ -44,7 +49,10 @@ BEGIN
     END IF;
     first_month := date_trunc('month', from_month)::date;
 
-    PERFORM pg_advisory_xact_lock(hashtext('public.audit_ensure_partitions'));
+    IF NOT pg_try_advisory_xact_lock(hashtext('public.audit_ensure_partitions')) THEN
+        RAISE NOTICE 'audit partitions are being ensured by another session';
+        RETURN 0;
+    END IF;
 
     FOR offset_months IN 0..months_ahead LOOP
         month_start := (first_month + make_interval(months => offset_months))::date;
@@ -96,4 +104,3 @@ $$;
 
 REVOKE ALL ON FUNCTION public.audit_ensure_partitions_from(integer, date) FROM PUBLIC;
 REVOKE ALL ON FUNCTION public.audit_ensure_partitions(integer) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION public.audit_ensure_partitions(integer) TO app_api;

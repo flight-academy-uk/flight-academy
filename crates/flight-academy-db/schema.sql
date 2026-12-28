@@ -75,7 +75,10 @@ BEGIN
     END IF;
     first_month := date_trunc('month', from_month)::date;
 
-    PERFORM pg_advisory_xact_lock(hashtext('public.audit_ensure_partitions'));
+    IF NOT pg_try_advisory_xact_lock(hashtext('public.audit_ensure_partitions')) THEN
+        RAISE NOTICE 'audit partitions are being ensured by another session';
+        RETURN 0;
+    END IF;
 
     FOR offset_months IN 0..months_ahead LOOP
         month_start := (first_month + make_interval(months => offset_months))::date;

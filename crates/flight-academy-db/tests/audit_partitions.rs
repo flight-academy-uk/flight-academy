@@ -1,6 +1,6 @@
 //! Audit partitions created at runtime: missing months are created ahead
-//! of time with UTC bounds and both guards, only the API wrapper is open
-//! to `app_api`, and concurrent or repeated calls are safe.
+//! of time with UTC bounds and both guards, neither function is open
+//! to `app_api` at all, and concurrent or repeated calls are safe.
 #![allow(clippy::disallowed_methods)] // Test code: runtime SQL for per-test databases, seeding and catalogue checks.
 
 use flight_academy_db::Db;
@@ -117,30 +117,32 @@ async fn a_detached_month_is_an_error_not_a_skip() {
     assert_eq!(april, None, "the failed call created nothing");
 }
 
-/// `app_api` may run the wrapper, anchored at today, but not the version
-/// that takes a month.
+/// The API's role holds no DDL, so it cannot run either function.
 #[tokio::test]
-async fn app_api_runs_only_the_wrapper() {
+async fn app_api_can_run_neither_function() {
     let db = fresh_db().await;
-    let mut tx = db.pool().begin().await.unwrap();
-    sqlx::query("SET LOCAL ROLE app_api")
-        .execute(&mut *tx)
-        .await
-        .unwrap();
-    let created: i32 = sqlx::query_scalar("SELECT audit_ensure_partitions(3)")
-        .fetch_one(&mut *tx)
-        .await
-        .expect("app_api runs the wrapper");
-    assert!(created >= 0);
-    let err = sqlx::query("SELECT audit_ensure_partitions_from(1, '2030-01-01')")
-        .execute(&mut *tx)
-        .await
-        .expect_err("app_api must not choose the month");
-    assert!(err.to_string().contains("permission denied"), "{err}");
+    for call in [
+        "SELECT audit_ensure_partitions(3)",
+        "SELECT audit_ensure_partitions_from(1, '2030-01-01')",
+    ] {
+        let mut tx = db.pool().begin().await.unwrap();
+        sqlx::query("SET LOCAL ROLE app_api")
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        let err = sqlx::query(call)
+            .execute(&mut *tx)
+            .await
+            .expect_err("app_api must not create partitions");
+        assert!(
+            err.to_string().contains("permission denied"),
+            "{call}: {err}"
+        );
+    }
 }
 
-/// Concurrent calls queue on the advisory lock: both succeed, and each
-/// month is created once.
+/// Concurrent calls both succeed, and each month is created once: a call
+/// that finds the advisory lock held returns 0 instead of waiting.
 #[tokio::test]
 async fn concurrent_calls_create_each_month_once() {
     let db = fresh_db().await;
@@ -155,7 +157,7 @@ async fn concurrent_calls_create_each_month_once() {
     );
 }
 
-/// Through the Db method, anchored at today.
+/// Through the Db method, anchored at today and run as `app_migrator`.
 #[tokio::test]
 async fn ensuring_from_today_leaves_coverage_ready() {
     let db = fresh_db().await;
