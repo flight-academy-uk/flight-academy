@@ -38,6 +38,105 @@ COMMENT ON EXTENSION pgcrypto IS 'cryptographic functions';
 
 
 --
+-- Name: audit_append(text, uuid, bigint, bytea, timestamp with time zone, text, uuid, uuid, jsonb, bytea); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.audit_append(p_chain_kind text, p_chain_id uuid, p_seq bigint, p_prev_hash bytea, p_occurred_at timestamp with time zone, p_actor_class text, p_actor_id uuid, p_tenant_id uuid, p_payload jsonb, p_payload_hash bytea) RETURNS uuid
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+DECLARE
+    ctx_user  uuid := NULLIF(current_setting('app.current_user', true), '')::uuid;
+    ctx_class text := NULLIF(current_setting('app.current_actor_class', true), '');
+    head     public.audit_chain_heads%ROWTYPE;
+    row_id   uuid := gen_random_uuid();
+BEGIN
+    IF p_payload_hash IS NULL OR length(p_payload_hash) <> 32 THEN
+        RAISE EXCEPTION 'payload_hash must be 32 bytes' USING ERRCODE = 'FA005';
+    END IF;
+
+    IF NOT public.audit_context_permits(p_chain_kind, p_chain_id)
+       OR (ctx_user IS NULL
+           AND (ctx_class IS NOT NULL
+                OR p_actor_class IS DISTINCT FROM 'system'
+                OR p_actor_id IS NOT NULL))
+       OR (ctx_user IS NOT NULL
+           AND (ctx_class IS NULL
+                OR ctx_class NOT IN ('member', 'staff')
+                OR p_actor_class IS DISTINCT FROM ctx_class
+                OR p_actor_id IS DISTINCT FROM ctx_user
+                OR (ctx_class = 'staff' AND p_chain_kind <> 'user'))) THEN
+        RAISE EXCEPTION 'row is outside the transaction''s audit context'
+            USING ERRCODE = 'FA001';
+    END IF;
+
+    IF (p_chain_kind = 'tenant' AND p_tenant_id IS DISTINCT FROM p_chain_id)
+       OR (p_chain_kind = 'user' AND p_tenant_id IS NOT NULL) THEN
+        RAISE EXCEPTION 'tenant_id does not fit the chain' USING ERRCODE = 'FA006';
+    END IF;
+
+    -- Self-sufficient: a caller that skipped audit_lock_tip still appends
+    -- in order.
+    INSERT INTO public.audit_chain_heads (chain_kind, chain_id)
+    VALUES (p_chain_kind, p_chain_id)
+    ON CONFLICT DO NOTHING;
+    SELECT * INTO head
+      FROM public.audit_chain_heads h
+     WHERE h.chain_kind = p_chain_kind AND h.chain_id = p_chain_id
+       FOR UPDATE;
+
+    IF p_seq IS DISTINCT FROM head.seq + 1 THEN
+        RAISE EXCEPTION 'seq % does not follow the chain head %', p_seq, head.seq
+            USING ERRCODE = 'FA002';
+    END IF;
+    IF p_prev_hash IS DISTINCT FROM head.tip_hash THEN
+        RAISE EXCEPTION 'prev_hash is not the chain''s tip' USING ERRCODE = 'FA003';
+    END IF;
+    IF p_occurred_at IS NULL
+       OR p_occurred_at < head.last_occurred_at
+       OR p_occurred_at > greatest(clock_timestamp(), head.last_occurred_at) THEN
+        RAISE EXCEPTION 'occurred_at is outside the chain''s time range'
+            USING ERRCODE = 'FA004';
+    END IF;
+
+    INSERT INTO public.audit_events
+        (id, occurred_at, actor_class, actor_id, tenant_id,
+         chain_kind, chain_id, seq, prev_hash, payload, payload_hash)
+    VALUES
+        (row_id, p_occurred_at, p_actor_class, p_actor_id, p_tenant_id,
+         p_chain_kind, p_chain_id, p_seq, p_prev_hash, p_payload, p_payload_hash);
+
+    UPDATE public.audit_chain_heads h
+       SET seq = p_seq, tip_hash = p_payload_hash, last_occurred_at = p_occurred_at
+     WHERE h.chain_kind = p_chain_kind AND h.chain_id = p_chain_id;
+
+    RETURN row_id;
+END
+$$;
+
+
+--
+-- Name: audit_context_permits(text, uuid); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.audit_context_permits(p_chain_kind text, p_chain_id uuid) RETURNS boolean
+    LANGUAGE sql STABLE
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+    SELECT CASE
+        WHEN p_chain_id IS NULL OR p_chain_kind NOT IN ('tenant', 'user') THEN false
+        WHEN NULLIF(current_setting('app.current_user', true), '') IS NULL THEN
+            NULLIF(current_setting('app.current_tenant', true), '') IS NULL
+        ELSE
+            (p_chain_kind = 'tenant'
+             AND p_chain_id = NULLIF(current_setting('app.current_tenant', true), '')::uuid)
+            OR (p_chain_kind = 'user'
+                AND p_chain_id = NULLIF(current_setting('app.current_user', true), '')::uuid)
+    END
+$$;
+
+
+--
 -- Name: audit_ensure_partitions(integer); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -131,6 +230,37 @@ $$;
 
 
 --
+-- Name: audit_lock_tip(text, uuid); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.audit_lock_tip(p_chain_kind text, p_chain_id uuid) RETURNS TABLE(seq bigint, tip_hash bytea, occurred_at timestamp with time zone)
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+#variable_conflict use_column
+BEGIN
+    IF NOT public.audit_context_permits(p_chain_kind, p_chain_id) THEN
+        RAISE EXCEPTION 'chain is outside the transaction''s audit context'
+            USING ERRCODE = 'FA001';
+    END IF;
+
+    INSERT INTO public.audit_chain_heads (chain_kind, chain_id)
+    VALUES (p_chain_kind, p_chain_id)
+    ON CONFLICT DO NOTHING;
+
+    -- Lock first, then read the clock, so a caller that waited records a
+    -- time no older than the row it will link to.
+    SELECT h.seq, h.tip_hash, greatest(clock_timestamp(), h.last_occurred_at)
+      INTO seq, tip_hash, occurred_at
+      FROM public.audit_chain_heads h
+     WHERE h.chain_kind = p_chain_kind AND h.chain_id = p_chain_id
+       FOR UPDATE;
+    RETURN NEXT;
+END
+$$;
+
+
+--
 -- Name: tenants_bump_updated_at(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -202,6 +332,8 @@ CREATE TABLE public.audit_events (
     CONSTRAINT audit_events_seq_positive CHECK ((seq >= 1))
 )
 PARTITION BY RANGE (occurred_at);
+
+ALTER TABLE ONLY public.audit_events FORCE ROW LEVEL SECURITY;
 
 
 --
@@ -1588,16 +1720,30 @@ ALTER TABLE ONLY public.tenant_dek_wrappings
 ALTER TABLE public.audit_chain_heads ENABLE ROW LEVEL SECURITY;
 
 --
+-- Name: audit_chain_heads audit_chain_heads_writer; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY audit_chain_heads_writer ON public.audit_chain_heads TO audit_writer USING (true) WITH CHECK (true);
+
+
+--
 -- Name: audit_events; Type: ROW SECURITY; Schema: public; Owner: -
 --
 
 ALTER TABLE public.audit_events ENABLE ROW LEVEL SECURITY;
 
 --
--- Name: audit_events audit_events_tenant_isolation; Type: POLICY; Schema: public; Owner: -
+-- Name: audit_events audit_events_context_read; Type: POLICY; Schema: public; Owner: -
 --
 
-CREATE POLICY audit_events_tenant_isolation ON public.audit_events FOR SELECT TO app_api USING (((chain_kind = 'tenant'::text) AND (chain_id = (NULLIF(current_setting('app.current_tenant'::text, true), ''::text))::uuid)));
+CREATE POLICY audit_events_context_read ON public.audit_events FOR SELECT TO app_api USING ((((chain_kind = 'tenant'::text) AND (chain_id = (NULLIF(current_setting('app.current_tenant'::text, true), ''::text))::uuid)) OR ((chain_kind = 'user'::text) AND (chain_id = (NULLIF(current_setting('app.current_user'::text, true), ''::text))::uuid))));
+
+
+--
+-- Name: audit_events audit_events_writer_insert; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY audit_events_writer_insert ON public.audit_events FOR INSERT TO audit_writer WITH CHECK (true);
 
 
 --

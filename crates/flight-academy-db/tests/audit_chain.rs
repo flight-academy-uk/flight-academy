@@ -2,9 +2,9 @@
 //! that a tampered row is detected by re-deriving its hash.
 #![allow(clippy::disallowed_methods)] // Test code: runtime SQL for per-test databases, seeding and catalogue checks.
 
-use flight_academy_core::UserId;
-use flight_academy_db::Chain;
+use flight_academy_core::{TenantId, UserId};
 use flight_academy_db::audit::{HashInput, payload_hash};
+use flight_academy_db::{AuditContext, Chain};
 use flight_academy_test_support::{fresh_db, seed_tenant};
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -12,6 +12,24 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 /// Re-derive a stored row's hash from its own columns.
+/// A member acting in `tenant`.
+fn member(user_id: UserId, tenant: TenantId) -> AuditContext {
+    AuditContext::Subject {
+        user_id,
+        tenant_id: Some(tenant),
+        actor_class: "member",
+    }
+}
+
+/// A member acting outside any tenant, on their own user chain.
+fn user_ctx(user_id: UserId) -> AuditContext {
+    AuditContext::Subject {
+        user_id,
+        tenant_id: None,
+        actor_class: "member",
+    }
+}
+
 fn rederive(row: &PgRow) -> Vec<u8> {
     rederive_at(row, row.get("seq"))
 }
@@ -45,28 +63,25 @@ async fn chain_links_across_three_writes() {
     let actor = UserId::random();
 
     let a = db
-        .write_tenant_audit_event(
-            "member",
-            Some(actor),
-            tenant.id,
+        .write_audit_event(
+            member(actor, tenant.id),
+            Chain::Tenant(tenant.id),
             serde_json::json!({"step": 1}),
         )
         .await
         .unwrap();
     let b = db
-        .write_tenant_audit_event(
-            "member",
-            Some(actor),
-            tenant.id,
+        .write_audit_event(
+            member(actor, tenant.id),
+            Chain::Tenant(tenant.id),
             serde_json::json!({"step": 2}),
         )
         .await
         .unwrap();
     let c = db
-        .write_tenant_audit_event(
-            "member",
-            Some(actor),
-            tenant.id,
+        .write_audit_event(
+            member(actor, tenant.id),
+            Chain::Tenant(tenant.id),
             serde_json::json!({"step": 3}),
         )
         .await
@@ -95,10 +110,9 @@ async fn rederiving_payload_hash_from_stored_columns_matches() {
     let tenant = seed_tenant(&db, "derive-test", "Derive Test", "part_145").await;
     let actor = UserId::random();
     let written = db
-        .write_tenant_audit_event(
-            "member",
-            Some(actor),
-            tenant.id,
+        .write_audit_event(
+            member(actor, tenant.id),
+            Chain::Tenant(tenant.id),
             serde_json::json!({"action": "test", "n": 42}),
         )
         .await
@@ -124,7 +138,7 @@ async fn tampered_payload_fails_rederivation() {
 
     let original = serde_json::json!({"action": "create", "id": 1});
     let written = db
-        .write_tenant_audit_event("member", Some(actor), tenant.id, original)
+        .write_audit_event(member(actor, tenant.id), Chain::Tenant(tenant.id), original)
         .await
         .unwrap();
 
@@ -160,10 +174,9 @@ async fn a_changed_seq_fails_rederivation() {
     let tenant = seed_tenant(&db, "seq-test", "Seq Test", "ato").await;
     let actor = UserId::random();
     for n in 1..=2 {
-        db.write_tenant_audit_event(
-            "member",
-            Some(actor),
-            tenant.id,
+        db.write_audit_event(
+            member(actor, tenant.id),
+            Chain::Tenant(tenant.id),
             serde_json::json!({"n": n}),
         )
         .await
@@ -198,19 +211,35 @@ async fn isolated_chains_dont_cross_link() {
 
     // Interleave writes: alpha, bravo, alpha, bravo.
     let a1 = db
-        .write_tenant_audit_event("member", Some(actor), alpha.id, serde_json::json!({"x": 1}))
+        .write_audit_event(
+            member(actor, alpha.id),
+            Chain::Tenant(alpha.id),
+            serde_json::json!({"x": 1}),
+        )
         .await
         .unwrap();
     let b1 = db
-        .write_tenant_audit_event("member", Some(actor), bravo.id, serde_json::json!({"x": 2}))
+        .write_audit_event(
+            member(actor, bravo.id),
+            Chain::Tenant(bravo.id),
+            serde_json::json!({"x": 2}),
+        )
         .await
         .unwrap();
     let a2 = db
-        .write_tenant_audit_event("member", Some(actor), alpha.id, serde_json::json!({"x": 3}))
+        .write_audit_event(
+            member(actor, alpha.id),
+            Chain::Tenant(alpha.id),
+            serde_json::json!({"x": 3}),
+        )
         .await
         .unwrap();
     let b2 = db
-        .write_tenant_audit_event("member", Some(actor), bravo.id, serde_json::json!({"x": 4}))
+        .write_audit_event(
+            member(actor, bravo.id),
+            Chain::Tenant(bravo.id),
+            serde_json::json!({"x": 4}),
+        )
         .await
         .unwrap();
 
@@ -232,10 +261,9 @@ async fn writer_inserts_row_visible_via_select() {
     let actor = UserId::random();
 
     let written = db
-        .write_tenant_audit_event(
-            "member",
-            Some(actor),
-            tenant.id,
+        .write_audit_event(
+            member(actor, tenant.id),
+            Chain::Tenant(tenant.id),
             serde_json::json!({"verify": true}),
         )
         .await
@@ -251,31 +279,32 @@ async fn writer_inserts_row_visible_via_select() {
 }
 
 #[tokio::test]
-async fn invalid_actor_class_is_rejected_by_check_constraint() {
-    // Backstop for the runtime-only enforcement of `actor_class`. The
-    // writer takes `&'static str` (see audit::write_tenant_audit_event)
-    // and the DB CHECK is the load-bearing defence until ActorClass
-    // moves to flight-academy-core; this test makes sure that defence
-    // stays loaded.
+async fn an_unknown_actor_class_is_refused() {
+    // A subject's actor class must be member or staff; anything else is
+    // refused before the row reaches the table's CHECK constraint.
     let db = fresh_db().await;
     let tenant = seed_tenant(&db, "check-test", "Check Test", "ato").await;
 
     let err = db
-        .write_tenant_audit_event(
-            "admin",
-            Some(UserId::random()),
-            tenant.id,
+        .write_audit_event(
+            AuditContext::Subject {
+                user_id: UserId::random(),
+                tenant_id: Some(tenant.id),
+                actor_class: "admin",
+            },
+            Chain::Tenant(tenant.id),
             serde_json::json!({}),
         )
         .await
-        .expect_err("admin is not in the actor_class CHECK whitelist");
-
-    // SQLSTATE 23514 is `check_violation`.
-    let msg = format!("{err:?}");
-    assert!(
-        msg.contains("check") || msg.contains("23514") || msg.contains("constraint"),
-        "expected a CHECK violation, got: {msg}"
-    );
+        .expect_err("admin is not a subject actor class");
+    let code = match &err {
+        flight_academy_db::Error::Sqlx(e) => e
+            .as_database_error()
+            .and_then(|d| d.code())
+            .map(|c| c.into_owned()),
+        _ => None,
+    };
+    assert_eq!(code.as_deref(), Some("FA001"), "{err:?}");
 }
 
 #[test]
@@ -349,10 +378,9 @@ async fn concurrent_writes_on_one_chain_succeed_and_stay_linear() {
             let db = db.clone();
             let tenant_id = tenant.id;
             tokio::spawn(async move {
-                db.write_tenant_audit_event(
-                    "member",
-                    Some(UserId::random()),
-                    tenant_id,
+                db.write_audit_event(
+                    member(UserId::random(), tenant_id),
+                    Chain::Tenant(tenant_id),
                     serde_json::json!({ "writer": i }),
                 )
                 .await
@@ -456,18 +484,16 @@ async fn user_chain_appends_link_and_keep_their_own_head() {
     let user = UserId::random();
     let first = db
         .write_audit_event(
+            user_ctx(user),
             Chain::User(user),
-            "member",
-            Some(user),
             serde_json::json!({ "n": 1 }),
         )
         .await
         .unwrap();
     let second = db
         .write_audit_event(
+            user_ctx(user),
             Chain::User(user),
-            "member",
-            Some(user),
             serde_json::json!({ "n": 2 }),
         )
         .await

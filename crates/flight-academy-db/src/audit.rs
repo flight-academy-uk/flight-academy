@@ -42,7 +42,12 @@
 //! ## Concurrency
 //!
 //! Each chain has one `audit_chain_heads` row holding its tip. An append
-//! locks that row (`SELECT ... FOR UPDATE`) at READ COMMITTED, so
+//! goes through two `SECURITY DEFINER` functions owned by `audit_writer`:
+//! `audit_lock_tip` locks the head (`SELECT ... FOR UPDATE`) and
+//! `audit_append` inserts the row only if it extends the chain exactly
+//! and fits the transaction's [`AuditContext`]. The session role needs
+//! EXECUTE on them and nothing on either table. The lock is taken at
+//! READ COMMITTED, so
 //! concurrent appends to one chain queue and each one links to the row the
 //! previous lock holder committed. None fails for contention, and the chain
 //! cannot fork. Appends to different chains do not wait for each other.
@@ -130,139 +135,144 @@ impl Chain {
     }
 }
 
+/// Who an audited transaction acts for (ADR-004 §D). It decides the
+/// actor fields of every row the transaction appends, and it is set as
+/// transaction-local settings (user, actor class, tenant) that
+/// `audit_append` checks each row against, so a row written to another
+/// tenant's chain, or attributed to another user or actor class, is
+/// refused with SQLSTATE `FA001`.
+///
+/// The check catches application mistakes. The settings are written by
+/// the application, so it does not constrain a compromised one; the hash
+/// chain and its verifier cover that case.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum AuditContext {
+    /// An authenticated subject: build it from the request's subject,
+    /// never from the chain being written. Rows may go to `tenant_id`'s
+    /// chain (when set) or to `user_id`'s own chain, attributed to
+    /// `user_id` with `actor_class` `"member"` or `"staff"`.
+    Subject {
+        user_id: UserId,
+        tenant_id: Option<TenantId>,
+        actor_class: &'static str,
+    },
+    /// Work no subject asked for: seeds, background jobs, key-store
+    /// events. Rows carry `actor_class` `"system"` and no actor, and may
+    /// go to any tenant or user chain.
+    System,
+}
+
+impl AuditContext {
+    fn actor_class(self) -> &'static str {
+        match self {
+            Self::Subject { actor_class, .. } => actor_class,
+            Self::System => "system",
+        }
+    }
+
+    fn actor_id(self) -> Option<Uuid> {
+        match self {
+            Self::Subject { user_id, .. } => Some(user_id.as_uuid()),
+            Self::System => None,
+        }
+    }
+
+    /// The `app.current_user`, `app.current_actor_class` and
+    /// `app.current_tenant` values; empty means absent.
+    fn settings(self) -> (String, &'static str, String) {
+        match self {
+            Self::Subject {
+                user_id,
+                tenant_id,
+                actor_class,
+            } => (
+                user_id.as_uuid().to_string(),
+                actor_class,
+                tenant_id
+                    .map(|t| t.as_uuid().to_string())
+                    .unwrap_or_default(),
+            ),
+            Self::System => (String::new(), "", String::new()),
+        }
+    }
+}
+
+/// Set `ctx` on the current transaction with transaction-local
+/// `set_config`, so it resets at commit or rollback and cannot reach the
+/// next user of a pooled connection. `Db`'s own audited writes call this
+/// when they begin; a caller that opens its own transaction calls it
+/// before [`append_in_tx`].
+pub async fn set_audit_context(conn: &mut sqlx::PgConnection, ctx: AuditContext) -> Result<()> {
+    let (user, actor_class, tenant) = ctx.settings();
+    sqlx::query!(
+        "SELECT set_config('app.current_user', $1, true) AS user_setting,
+                set_config('app.current_actor_class', $2, true) AS class_setting,
+                set_config('app.current_tenant', $3, true) AS tenant_setting",
+        user,
+        actor_class,
+        tenant
+    )
+    .fetch_one(conn)
+    .await?;
+    Ok(())
+}
+
 impl Db {
-    /// Append a row to `chain` in its own transaction. See
-    /// [`Db::write_tenant_audit_event`] for the arguments and the pool-role
-    /// invariant, which apply unchanged.
+    /// Append a row to `chain` in its own transaction, acting for `ctx`.
     pub async fn write_audit_event(
         &self,
+        ctx: AuditContext,
         chain: Chain,
-        actor_class: &'static str,
-        actor_id: Option<UserId>,
         payload: serde_json::Value,
     ) -> Result<AuditEvent> {
-        let mut tx = self.begin_audited().await?;
-        let event = append_in_tx(&mut tx, chain, actor_class, actor_id, &payload).await?;
+        let mut tx = self.begin_audited(ctx).await?;
+        let event = append_in_tx(&mut tx, ctx, chain, &payload).await?;
         tx.commit().await?;
         Ok(event)
     }
-
-    /// Append a row to the tenant audit chain. The chain is selected by
-    /// `tenant_id`; `chain_kind` is `'tenant'`. Returns the new row's
-    /// `(id, occurred_at, payload_hash, prev_hash)` — useful for response
-    /// envelopes and for tests that want to verify chain linkage without
-    /// re-querying.
-    ///
-    /// `actor_class` must be one of `"member"` / `"staff"` / `"system"`
-    /// (the audit_events CHECK constraint). Invariant is enforced at the
-    /// DB layer; passing anything else surfaces as an Sqlx error. A
-    /// type-level guard (an `ActorClass` enum) would be more Rustic;
-    /// adding it requires moving `flight_academy_auth::ActorClass` to
-    /// `flight-academy-core` so this crate can depend on it without a
-    /// dependency cycle. Tracked for a follow-up PR; the DB CHECK is
-    /// the load-bearing defence until then.
-    ///
-    /// # Pool-role invariant
-    ///
-    /// The transaction comes from `Db::begin_audited`, which begins it on
-    /// the pool's session role directly, **not** through `begin_tenant`.
-    /// Two reasons:
-    ///
-    /// 1. `audit_chain_heads` has row-level security enabled and no policy,
-    ///    so only a role that bypasses RLS can read or advance a head.
-    /// 2. There is no INSERT policy on `audit_events` for `app_api` today,
-    ///    so an INSERT under that role would be denied.
-    ///
-    /// The audit writer therefore **requires** the pool's session role to
-    /// bypass RLS (checked at startup by [`verify_pool_role`]). If the pool
-    /// is ever hardened to connect as a role that does not bypass RLS, an
-    /// INSERT and SELECT policy for the audit chain writer must be added
-    /// first. The same holds for every caller of
-    /// [`write_tenant_audit_event_in_tx`]: [`Db::update_tenant`] and
-    /// [`Db::soft_delete_tenant`] run it inside `Db::begin_audited` for
-    /// this reason.
-    pub async fn write_tenant_audit_event(
-        &self,
-        actor_class: &'static str,
-        actor_id: Option<UserId>,
-        tenant_id: TenantId,
-        payload: serde_json::Value,
-    ) -> Result<AuditEvent> {
-        self.write_audit_event(Chain::Tenant(tenant_id), actor_class, actor_id, payload)
-            .await
-    }
 }
 
-/// Append a tenant-chain audit row inside an existing caller-owned
-/// transaction. Used by mutation handlers (PATCH, DELETE, …) that need
-/// the audit row and the mutation to commit or fail together — calling
-/// [`Db::write_tenant_audit_event`] alongside an UPDATE in two separate
-/// transactions risks the mutation committing while the audit insert
-/// fails (or vice versa), breaking the regulator-facing guarantee that
-/// every state change has a corresponding audit row.
+/// Append a row to `chain` inside a caller-owned transaction, through
+/// `audit_lock_tip` and `audit_append`. Used where the audit row and a
+/// mutation must commit or fail together, so a state change never lands
+/// without its audit row (or the reverse).
 ///
 /// # Caller responsibilities
 ///
-/// * Open the transaction at READ COMMITTED, as `Db::begin_audited`
-///   does. Under REPEATABLE READ or SERIALIZABLE, a writer that waited for
-///   the chain head would fail with a serialization error when the holder
-///   commits.
+/// * Open the transaction at READ COMMITTED and set the same `ctx` on it
+///   with [`set_audit_context`]. Under REPEATABLE
+///   READ or SERIALIZABLE, a writer that waited for the chain head would
+///   fail with a serialization error when the holder commits.
 /// * Call this after locking or changing the domain rows, as the last
 ///   statement before commit, so the chain head is locked last and held
 ///   only for the append.
-/// * Open the transaction on a pool role that bypasses RLS (see the
-///   pool-role invariant on
-///   [`Db::write_tenant_audit_event`]).
-pub async fn write_tenant_audit_event_in_tx(
+///
+/// The session role needs EXECUTE on the two functions and nothing on
+/// `audit_events` or `audit_chain_heads`.
+pub async fn append_in_tx(
     conn: &mut sqlx::PgConnection,
-    actor_class: &'static str,
-    actor_id: Option<UserId>,
-    tenant_id: TenantId,
-    payload: &serde_json::Value,
-) -> Result<AuditEvent> {
-    append_in_tx(
-        conn,
-        Chain::Tenant(tenant_id),
-        actor_class,
-        actor_id,
-        payload,
-    )
-    .await
-}
-
-/// Append a row to `chain` inside a caller-owned transaction, under the
-/// same caller responsibilities as [`write_tenant_audit_event_in_tx`].
-async fn append_in_tx(
-    conn: &mut sqlx::PgConnection,
+    ctx: AuditContext,
     chain: Chain,
-    actor_class: &'static str,
-    actor_id: Option<UserId>,
     payload: &serde_json::Value,
 ) -> Result<AuditEvent> {
     // Audit rows and their hash input hold bare UUIDs: the canonical row is
     // part of the chain format and must not change with the wire form.
-    let actor_id = actor_id.map(|id| id.as_uuid());
     let (chain_kind, chain_id, tenant_id) = (chain.kind(), chain.id(), chain.tenant_id());
+    let (actor_class, actor_id) = (ctx.actor_class(), ctx.actor_id());
 
-    // Lock this chain's head, creating it on the chain's first append.
-    // Under READ COMMITTED a writer that waits here resumes with the head
-    // as the previous holder committed it.
-    let head = lock_chain_head(conn, chain_kind, chain_id).await?;
-    let prev_hash = head.tip_hash;
-    let seq = head.seq + 1;
-
-    // Read after the lock, so a writer that began earlier but waited does
-    // not record a time older than the row it links to.
-    let occurred_at: OffsetDateTime = sqlx::query_scalar!(r#"SELECT clock_timestamp() AS "now!""#)
-        .fetch_one(&mut *conn)
-        .await?;
-
-    // UUID v4 (random) here, deliberately not v7. The row's primary key is
-    // `(occurred_at, id)`: the timestamp already carries the time, and `id`
-    // only breaks ties within a partition. Putting a coarse insert time
-    // into the id as well (as v7 does) would add nothing and would make
-    // ids guessable.
-    let row_id = Uuid::new_v4();
+    // Locks this chain's head until the transaction ends, creating it on
+    // the chain's first append, and reads the clock after the lock. Under
+    // READ COMMITTED a writer that waits here resumes with the head as the
+    // previous holder committed it.
+    let tip = sqlx::query!(
+        r#"SELECT seq AS "seq!", tip_hash, occurred_at AS "occurred_at!"
+             FROM audit_lock_tip($1, $2)"#,
+        chain_kind,
+        chain_id
+    )
+    .fetch_one(&mut *conn)
+    .await?;
+    let (seq, prev_hash, occurred_at) = (tip.seq + 1, tip.tip_hash, tip.occurred_at);
 
     let payload_hash = payload_hash(
         &HashInput {
@@ -278,45 +288,27 @@ async fn append_in_tx(
         prev_hash.as_deref(),
     )?;
 
-    sqlx::query!(
-        "INSERT INTO audit_events
-            (id, occurred_at, actor_class, actor_id, tenant_id,
-             chain_kind, chain_id, seq, prev_hash, payload, payload_hash)
-         VALUES
-            ($1, $2, $3, $4, $5,
-             $6, $7, $8, $9, $10, $11)",
-        row_id,
-        occurred_at,
-        actor_class,
-        actor_id,
-        tenant_id,
+    // The row id is a random UUID chosen by the function. The primary key
+    // is `(occurred_at, id)`: the timestamp already carries the time, and
+    // `id` only breaks ties within a partition.
+    let id = sqlx::query_scalar!(
+        r#"SELECT audit_append($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) AS "id!""#,
         chain_kind,
         chain_id,
         seq,
         prev_hash.as_deref(),
+        occurred_at,
+        actor_class,
+        actor_id,
+        tenant_id,
         payload,
         &payload_hash
     )
-    .execute(&mut *conn)
-    .await?;
-
-    sqlx::query!(
-        "UPDATE audit_chain_heads
-            SET seq              = $3,
-                tip_hash         = $4,
-                last_occurred_at = $5
-          WHERE chain_kind = $1 AND chain_id = $2",
-        chain_kind,
-        chain_id,
-        seq,
-        &payload_hash,
-        occurred_at
-    )
-    .execute(&mut *conn)
+    .fetch_one(&mut *conn)
     .await?;
 
     Ok(AuditEvent {
-        id: row_id,
+        id,
         seq,
         occurred_at,
         payload_hash,
@@ -324,83 +316,35 @@ async fn append_in_tx(
     })
 }
 
-/// The tip of a chain, read from its locked `audit_chain_heads` row.
-struct ChainHead {
-    /// Rows appended so far; 0 for an empty chain.
-    seq: i64,
-    /// `None` while the chain has no rows.
-    tip_hash: Option<Vec<u8>>,
-}
-
-/// Lock a chain's head row until the transaction ends, creating the row
-/// first if this is the chain's first append. Two first appends racing to
-/// create it both end up locking the same row: the loser's
-/// `ON CONFLICT DO NOTHING` waits for the winner and then does nothing.
-async fn lock_chain_head(
-    conn: &mut sqlx::PgConnection,
-    chain_kind: &str,
-    chain_id: Uuid,
-) -> Result<ChainHead> {
-    loop {
-        let head = sqlx::query_as!(
-            ChainHead,
-            "SELECT seq, tip_hash FROM audit_chain_heads
-              WHERE chain_kind = $1 AND chain_id = $2
-                FOR UPDATE",
-            chain_kind,
-            chain_id
-        )
-        .fetch_optional(&mut *conn)
-        .await?;
-        if let Some(head) = head {
-            return Ok(head);
-        }
-        sqlx::query!(
-            "INSERT INTO audit_chain_heads (chain_kind, chain_id)
-             VALUES ($1, $2)
-             ON CONFLICT (chain_kind, chain_id) DO NOTHING",
-            chain_kind,
-            chain_id
-        )
-        .execute(&mut *conn)
-        .await?;
-    }
-}
-
 /// Verify that the given connection's session role can drive the audit
-/// chain writer. Designed to be called once at process startup against a
-/// connection acquired from the same pool the writer will use.
+/// chain writer and the tenant mutations that run beside it. Designed to
+/// be called once at process startup against a connection acquired from
+/// the same pool the writer will use.
 ///
-/// Four capabilities are checked, against `current_user` on `conn`:
+/// Three capabilities are checked, against `current_user` on `conn`:
 ///
-/// 1. **INSERT grant** on `audit_events` — without this the writer's
-///    INSERT fails immediately with a SQL error. Loud failure at first
-///    write; checking at startup turns it into refuse-to-start.
-/// 2. **SELECT grant** on `audit_events`, which the chain verifier and the
-///    tenant audit count read. Same loud-failure shape as INSERT.
-/// 3. **SELECT, INSERT and UPDATE grants** on `audit_chain_heads`, which
-///    every append locks, creates on a chain's first write, and advances.
-/// 4. **RLS bypass** — `rolbypassrls OR rolsuper` on the row in
-///    `pg_roles` matching `current_user`. `audit_chain_heads` has RLS
-///    enabled and forced with no policy, so without bypass every head
-///    lookup finds nothing and the first INSERT of a head is refused.
+/// 1. **EXECUTE** on `audit_lock_tip` and `audit_append`, the only way to
+///    append. Without it the first audited write fails; checking at
+///    startup turns that into refuse-to-start.
+/// 2. **SELECT** on `audit_events`, which the tenant audit count reads.
+/// 3. **RLS bypass** (`rolbypassrls OR rolsuper` on the row in `pg_roles`
+///    matching `current_user`). Audited tenant mutations run on the
+///    pool's session role, outside a tenant's row-level security scope.
+///    Role attributes do not inherit through `GRANT role TO role`, so
+///    only the role's own row matters.
 ///
-/// PG semantics note: role attributes (BYPASSRLS, SUPERUSER) do not
-/// inherit through `GRANT role TO role` — only the role's own row in
-/// `pg_roles` matters. Checking `current_user` directly is therefore
-/// correct.
-///
-/// Failures produce [`Error::AuditPoolRoleUnfit`] carrying which
-/// specific capabilities were missing, so the operator log line is
-/// actionable.
+/// Failures produce [`Error::AuditPoolRoleUnfit`] naming each missing
+/// capability, so the operator log line is actionable.
 pub async fn verify_pool_role(conn: &mut sqlx::PgConnection) -> Result<()> {
     let row = sqlx::query!(
         r#"SELECT
              current_user::text AS "role!",
-             has_table_privilege(current_user, 'audit_events', 'INSERT') AS "can_insert!",
+             (has_function_privilege(current_user,
+                  'public.audit_lock_tip(text, uuid)', 'EXECUTE')
+              AND has_function_privilege(current_user,
+                  'public.audit_append(text, uuid, bigint, bytea, timestamptz, text, uuid, uuid, jsonb, bytea)',
+                  'EXECUTE')) AS "can_append!",
              has_table_privilege(current_user, 'audit_events', 'SELECT') AS "can_select!",
-             has_table_privilege(current_user, 'audit_chain_heads', 'SELECT, INSERT, UPDATE')
-                 AS "can_write_heads!",
              COALESCE(
                  (SELECT rolbypassrls OR rolsuper FROM pg_roles WHERE rolname = current_user),
                  false
@@ -408,22 +352,16 @@ pub async fn verify_pool_role(conn: &mut sqlx::PgConnection) -> Result<()> {
     )
     .fetch_one(&mut *conn)
     .await?;
-    let (role, can_insert, can_select, can_write_heads, bypasses_rls) = (
-        row.role,
-        row.can_insert,
-        row.can_select,
-        row.can_write_heads,
-        row.bypasses_rls,
-    );
+    let (role, can_append, can_select, bypasses_rls) =
+        (row.role, row.can_append, row.can_select, row.bypasses_rls);
 
-    if can_insert && can_select && can_write_heads && bypasses_rls {
+    if can_append && can_select && bypasses_rls {
         return Ok(());
     }
     Err(Error::AuditPoolRoleUnfit {
         role,
-        can_insert,
+        can_append,
         can_select,
-        can_write_heads,
         bypasses_rls,
     })
 }

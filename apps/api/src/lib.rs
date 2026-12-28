@@ -11,6 +11,7 @@
 //! `handlers`, one module per resource.
 
 pub mod assets;
+mod audit_context;
 mod deny;
 #[cfg(feature = "embedded-static")]
 mod embedded;

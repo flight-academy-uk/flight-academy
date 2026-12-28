@@ -6,10 +6,11 @@
 //! Soft-deleted tenants (`deleted_at IS NOT NULL`) are invisible to lookups;
 //! their slug is released for reuse per ADR-007 §E.
 
-use flight_academy_core::{TenantId, UserId};
+use flight_academy_core::TenantId;
 use sqlx::{FromRow, PgConnection};
 
-use crate::{Db, Result, audit};
+use crate::audit::{self, AuditContext, Chain};
+use crate::{Db, Result};
 
 /// A live tenant row: the public read shape.
 #[derive(Clone, Debug, FromRow)]
@@ -51,31 +52,33 @@ impl Db {
     /// Apply a partial update and its `tenant.update` audit row in one
     /// transaction, so both commit or neither does. Fields left `None` are
     /// unchanged. `Ok(None)` when no live tenant has this id, for instance
-    /// because it was soft-deleted after the caller read it.
+    /// because it was soft-deleted after the caller read it. The audit row
+    /// acts for `ctx`.
     pub async fn update_tenant(
         &self,
+        ctx: AuditContext,
         tenant_id: TenantId,
         name: Option<&str>,
         settings: Option<&serde_json::Value>,
-        actor_id: UserId,
     ) -> Result<Option<Tenant>> {
-        let mut tx = self.begin_audited().await?;
-        let updated = update_tenant_unit(&mut tx, tenant_id, name, settings, actor_id).await?;
+        let mut tx = self.begin_audited(ctx).await?;
+        let updated = update_tenant_unit(&mut tx, ctx, tenant_id, name, settings).await?;
         tx.commit().await?;
         Ok(updated)
     }
 
     /// Soft-delete a tenant and write its `tenant.delete` audit row in one
     /// transaction. Returns `false`, and audits nothing, when the tenant was
-    /// already deleted: the first deletion recorded the event.
+    /// already deleted: the first deletion recorded the event. The audit
+    /// row acts for `ctx`.
     pub async fn soft_delete_tenant(
         &self,
+        ctx: AuditContext,
         tenant_id: TenantId,
         reason: &str,
-        actor_id: UserId,
     ) -> Result<bool> {
-        let mut tx = self.begin_audited().await?;
-        let deleted = soft_delete_tenant_unit(&mut tx, tenant_id, reason, actor_id).await?;
+        let mut tx = self.begin_audited(ctx).await?;
+        let deleted = soft_delete_tenant_unit(&mut tx, ctx, tenant_id, reason).await?;
         tx.commit().await?;
         Ok(deleted)
     }
@@ -99,10 +102,10 @@ impl Db {
 /// the tenant.
 async fn update_tenant_unit(
     conn: &mut PgConnection,
+    ctx: AuditContext,
     tenant_id: TenantId,
     name: Option<&str>,
     settings: Option<&serde_json::Value>,
-    actor_id: UserId,
 ) -> Result<Option<Tenant>> {
     let row = sqlx::query!(
         "UPDATE tenants
@@ -134,16 +137,15 @@ async fn update_tenant_unit(
         "action": "tenant.update",
         "changes": patch_diff(&row.old_name, &row.old_settings, &updated),
     });
-    audit::write_tenant_audit_event_in_tx(conn, "member", Some(actor_id), tenant_id, &payload)
-        .await?;
+    audit::append_in_tx(conn, ctx, Chain::Tenant(tenant_id), &payload).await?;
     Ok(Some(updated))
 }
 
 async fn soft_delete_tenant_unit(
     conn: &mut PgConnection,
+    ctx: AuditContext,
     tenant_id: TenantId,
     reason: &str,
-    actor_id: UserId,
 ) -> Result<bool> {
     let affected = sqlx::query_scalar!(
         "UPDATE tenants
@@ -165,8 +167,7 @@ async fn soft_delete_tenant_unit(
         "action": "tenant.delete",
         "deletion_reason": reason,
     });
-    audit::write_tenant_audit_event_in_tx(conn, "member", Some(actor_id), tenant_id, &payload)
-        .await?;
+    audit::append_in_tx(conn, ctx, Chain::Tenant(tenant_id), &payload).await?;
     Ok(true)
 }
 

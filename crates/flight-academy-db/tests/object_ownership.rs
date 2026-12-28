@@ -1,5 +1,6 @@
 //! `app_migrator` owns the schema and every object the migrations
-//! create, and is an ordinary role (ADR-002 §F).
+//! create, apart from the audit write functions that `audit_writer` owns,
+//! and is an ordinary role (ADR-002 §F).
 
 #![allow(clippy::disallowed_methods)] // Test code: runtime SQL for per-test databases, seeding and catalogue checks.
 
@@ -7,8 +8,9 @@ use flight_academy_db::{Db, migrator};
 use flight_academy_test_support::{empty_db, fresh_db, seed_tenant, seed_tenant_audit_events};
 
 /// Relations and routines in `public` owned by anyone but
-/// `app_migrator`, other than extension members (`pgcrypto`). Empty when
-/// ownership is as intended.
+/// `app_migrator`, other than extension members (`pgcrypto`) and the
+/// three audit write functions owned by `audit_writer` (checked in
+/// `audit_privileges.rs`). Empty when ownership is as intended.
 async fn objects_not_owned_by_app_migrator(db: &Db) -> Vec<String> {
     sqlx::query_scalar::<_, String>(
         "SELECT c.oid::regclass::text || ' (' || pg_get_userbyid(c.relowner) || ')'
@@ -24,6 +26,9 @@ async fn objects_not_owned_by_app_migrator(db: &Db) -> Vec<String> {
            FROM pg_proc p
           WHERE p.pronamespace = 'public'::regnamespace
             AND p.proowner <> 'app_migrator'::regrole
+            AND NOT (pg_get_userbyid(p.proowner) = 'audit_writer'
+                     AND p.proname IN ('audit_append', 'audit_lock_tip',
+                                       'audit_context_permits'))
             AND NOT EXISTS (SELECT 1 FROM pg_depend d
                              WHERE d.classid = 'pg_proc'::regclass
                                AND d.objid = p.oid AND d.deptype = 'e')
@@ -80,8 +85,9 @@ async fn app_migrator_is_an_ordinary_role() {
 #[tokio::test]
 async fn migrating_an_existing_database_hands_its_objects_to_app_migrator() {
     let (db, guard) = empty_db().await;
+    // Every migration from before ownership moved, as the superuser.
     migrator()
-        .run(db.pool())
+        .run_to(20261123130000, db.pool())
         .await
         .expect("migrate as the superuser");
     drop(guard);
@@ -92,8 +98,30 @@ async fn migrating_an_existing_database_hands_its_objects_to_app_migrator() {
         "setup should leave audit_events with the superuser: {before:?}"
     );
 
+    // Three chained rows and their head, written directly: the write
+    // functions do not exist yet at this point in the history.
     let tenant = seed_tenant(&db, "existing-academy", "Existing Academy", "ato").await;
-    seed_tenant_audit_events(&db, tenant.id, 3).await;
+    sqlx::query(
+        "INSERT INTO audit_events
+             (occurred_at, actor_class, tenant_id, chain_kind, chain_id, seq,
+              prev_hash, payload, payload_hash)
+         SELECT now() + n * interval '1 microsecond', 'system', $1, 'tenant', $1, n,
+                CASE WHEN n > 1 THEN sha256((n - 1)::text::bytea) END,
+                jsonb_build_object('seed_index', n), sha256(n::text::bytea)
+           FROM generate_series(1, 3) n",
+    )
+    .bind(tenant.id.as_uuid())
+    .execute(db.pool())
+    .await
+    .expect("seed chained rows");
+    sqlx::query(
+        "INSERT INTO audit_chain_heads (chain_kind, chain_id, seq, tip_hash, last_occurred_at)
+         SELECT 'tenant', $1, 3, sha256('3'::bytea), max(occurred_at) FROM audit_events",
+    )
+    .bind(tenant.id.as_uuid())
+    .execute(db.pool())
+    .await
+    .expect("seed the chain head");
     let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM audit_events")
         .fetch_one(db.pool())
         .await

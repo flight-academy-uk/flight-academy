@@ -17,6 +17,7 @@ use flight_academy_db::{Db, Tenant};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
+use crate::audit_context::audit_context;
 use crate::deny::{AuditKey, DenyContext};
 use crate::error::{ApiError, ProblemDetails};
 
@@ -198,10 +199,10 @@ pub async fn tenant_patch(
     // that surfaces as 404, as the next read would.
     let updated = db
         .update_tenant(
+            audit_context(&subject),
             tenant.id,
             req.name.as_deref(),
             req.settings.as_ref(),
-            subject.user_id,
         )
         .await?
         .ok_or(Error::NotFound { resource: "tenant" })?;
@@ -275,7 +276,7 @@ pub async fn tenant_delete(
 
     // `false` means it was already deleted by a concurrent request; the
     // answer is the same idempotent 204.
-    db.soft_delete_tenant(tenant.id, reason, subject.user_id)
+    db.soft_delete_tenant(audit_context(&subject), tenant.id, reason)
         .await?;
     Ok(StatusCode::NO_CONTENT.into_response())
 }

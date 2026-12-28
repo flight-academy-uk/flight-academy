@@ -34,9 +34,8 @@ pub enum Error {
     #[from(skip)]
     AuditPoolRoleUnfit {
         role: String,
-        can_insert: bool,
+        can_append: bool,
         can_select: bool,
-        can_write_heads: bool,
         bypasses_rls: bool,
     },
 }

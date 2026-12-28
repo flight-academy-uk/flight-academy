@@ -188,6 +188,59 @@ async fn staff_cannot_use_the_product_api() {
     }
 }
 
+/// Staff and system subjects are refused on the product API like staff
+/// above, and each refusal is recorded on the subject's own user chain:
+/// staff actions never go to a tenant chain (ADR-010 §E), and a system
+/// subject records as the system.
+#[tokio::test]
+async fn staff_and_system_denies_are_recorded_on_their_own_user_chain() {
+    let db = fresh_db().await;
+    let alpha = seed_tenant(&db, "alpha-academy", "Alpha Academy", "ato").await;
+    let app = flight_academy_api::app_for_test().layer(Extension(db.clone()));
+
+    for class in [ActorClass::Staff, ActorClass::System] {
+        for (tenant_id, expected) in [
+            (None, StatusCode::NOT_FOUND),
+            (Some(alpha.id), StatusCode::FORBIDDEN),
+        ] {
+            let mut subject = member_subject(alpha.id);
+            subject.actor_class = class;
+            subject.tenant_id = tenant_id;
+            let user = subject.user_id;
+            let mut req = Request::builder()
+                .uri("/api/v1/tenants/alpha-academy")
+                .body(Body::empty())
+                .unwrap();
+            req.extensions_mut().insert(subject);
+            let resp = app.clone().oneshot(req).await.unwrap();
+            assert_eq!(
+                resp.status(),
+                expected,
+                "{class:?} with tenant {tenant_id:?}"
+            );
+
+            let (rows, actor_class): (i64, Option<String>) = sqlx::query_as(
+                "SELECT count(*), max(actor_class) FROM audit_events
+                  WHERE chain_kind = 'user' AND chain_id = $1",
+            )
+            .bind(user.as_uuid())
+            .fetch_one(db.pool())
+            .await
+            .unwrap();
+            assert_eq!(rows, 1, "{class:?}: one Deny on the user chain");
+            assert_eq!(actor_class.as_deref(), Some(class.as_str()));
+        }
+    }
+    let on_tenant: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM audit_events WHERE chain_kind = 'tenant' AND chain_id = $1",
+    )
+    .bind(alpha.id.as_uuid())
+    .fetch_one(db.pool())
+    .await
+    .unwrap();
+    assert_eq!(on_tenant, 0, "nothing on the tenant's chain");
+}
+
 #[tokio::test]
 async fn tenant_get_unknown_slug_is_not_found() {
     let db = fresh_db().await;
