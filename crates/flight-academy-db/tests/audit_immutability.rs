@@ -4,8 +4,8 @@
 #![allow(clippy::disallowed_methods)] // Test code: runtime SQL for per-test databases, seeding and catalogue checks.
 
 use flight_academy_core::UserId;
-use flight_academy_db::Db;
-use flight_academy_test_support::{fresh_db, seed_tenant};
+use flight_academy_db::{Db, migrator};
+use flight_academy_test_support::{empty_db, fresh_db, seed_tenant};
 
 /// Write one real audit row and return the name of the partition holding it.
 async fn row_partition(db: &Db) -> String {
@@ -60,7 +60,8 @@ async fn truncate_is_refused_on_the_parent_and_on_a_partition() {
 /// `audit_events_no_update_or_delete`, and its own TRUNCATE trigger, which
 /// PostgreSQL does not clone. This fails when a partition is added without
 /// its TRUNCATE guard, or when either guard is disabled or replaced by a
-/// trigger of the same name that does something else.
+/// trigger of the same name that does something else, including one that
+/// fires after the statement or on fewer events.
 #[tokio::test]
 async fn every_partition_carries_both_guards() {
     let db = fresh_db().await;
@@ -77,6 +78,8 @@ async fn every_partition_carries_both_guards() {
                        AND t.tgparentid = (SELECT oid FROM guard)
                        AND t.tgenabled <> 'D'
                        AND t.tgfoid = 'audit_events_immutable'::regproc
+                       -- ROW (1), BEFORE (2), DELETE (8), UPDATE (16)
+                       AND t.tgtype & 27 = 27
                 ),
                 EXISTS (
                     SELECT 1 FROM pg_trigger t
@@ -85,7 +88,8 @@ async fn every_partition_carries_both_guards() {
                        AND NOT t.tgisinternal
                        AND t.tgenabled <> 'D'
                        AND t.tgfoid = 'audit_events_immutable'::regproc
-                       AND t.tgtype & 32 <> 0
+                       -- BEFORE (2), TRUNCATE (32)
+                       AND t.tgtype & 34 = 34
                 )
            FROM pg_inherits i
            JOIN pg_class c ON c.oid = i.inhrelid
@@ -104,4 +108,69 @@ async fn every_partition_carries_both_guards() {
         missing.is_empty(),
         "partitions missing a guard (name, update/delete, truncate): {missing:?}"
     );
+}
+
+/// Grants of UPDATE, DELETE or TRUNCATE on `audit_events` or a partition
+/// to any role other than the table's owner, as `relation grantee
+/// privilege`.
+async fn mutation_grant_offenders(db: &Db) -> Vec<String> {
+    sqlx::query_scalar(
+        "SELECT DISTINCT c.relname || ' ' ||
+                CASE WHEN a.grantee = 0 THEN 'PUBLIC' ELSE pg_get_userbyid(a.grantee) END
+                || ' ' || a.privilege_type
+           FROM pg_class c
+           LEFT JOIN pg_inherits i ON i.inhrelid = c.oid
+          CROSS JOIN LATERAL aclexplode(c.relacl) a
+          WHERE (c.oid = 'audit_events'::regclass OR i.inhparent = 'audit_events'::regclass)
+            AND a.privilege_type IN ('UPDATE', 'DELETE', 'TRUNCATE')
+            AND a.grantee <> c.relowner
+          ORDER BY 1",
+    )
+    .fetch_all(db.pool())
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn no_role_but_the_owner_may_change_audit_rows() {
+    let db = fresh_db().await;
+    let offenders = mutation_grant_offenders(&db).await;
+    assert!(offenders.is_empty(), "mutation grants: {offenders:?}");
+}
+
+/// Grants made before the revoke migration, including one a grantee made
+/// onward with GRANT OPTION and one to PUBLIC, are removed by it.
+#[tokio::test]
+async fn the_revoke_migration_removes_earlier_mutation_grants() {
+    let (db, guard) = empty_db().await;
+    migrator()
+        .run_to(20261228120000, db.pool())
+        .await
+        .expect("migrate up to the revoke");
+    sqlx::raw_sql(
+        "DO $$ BEGIN
+           IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'fa_test_granter') THEN
+             CREATE ROLE fa_test_granter NOLOGIN;
+           END IF;
+           IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'fa_test_grantee') THEN
+             CREATE ROLE fa_test_grantee NOLOGIN;
+           END IF;
+         END $$;
+         GRANT UPDATE ON audit_events TO fa_test_granter WITH GRANT OPTION;
+         SET ROLE fa_test_granter;
+         GRANT UPDATE ON audit_events TO fa_test_grantee;
+         RESET ROLE;
+         GRANT TRUNCATE ON audit_events_2027_01 TO PUBLIC;
+         GRANT DELETE ON audit_events TO app_api;",
+    )
+    .execute(db.pool())
+    .await
+    .expect("grant mutation privileges");
+    let before = mutation_grant_offenders(&db).await;
+    assert_eq!(before.len(), 4, "{before:?}");
+
+    db.migrate().await.expect("migrate the rest");
+    drop(guard);
+    let after = mutation_grant_offenders(&db).await;
+    assert!(after.is_empty(), "mutation grants left: {after:?}");
 }

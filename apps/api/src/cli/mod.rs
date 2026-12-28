@@ -203,6 +203,11 @@ async fn serve(args: ServeArgs) -> Result<()> {
     // Refuse to start with a pool role that cannot drive the audit chain
     // writer; see `flight_academy_db::audit::verify_pool_role`.
     db.verify_audit_pool_role().await?;
+    // Audit partitions: create any missing ones now, refusing to start if
+    // that fails, then keep them topped up once a day.
+    let created = ensure_audit_partitions(&db, STARTUP_ATTEMPTS).await?;
+    tracing::info!(created, "audit partitions ensured");
+    tokio::spawn(keep_audit_partitions(db.clone()));
 
     let listener = tokio::net::TcpListener::bind(args.bind_addr).await?;
     tracing::info!(addr = %args.bind_addr, "flight-academy listening");
@@ -245,6 +250,51 @@ async fn migrate(args: DatabaseArgs) -> Result<()> {
     db.migrate().await?;
     tracing::info!("migrations applied");
     Ok(())
+}
+
+/// How many months ahead audit partitions are created.
+const PARTITION_MONTHS_AHEAD: i32 = 3;
+
+/// Attempts at startup and on each daily run. Creating a partition gives
+/// up quickly when another session holds a lock on `audit_events`, so a
+/// failed attempt is retried after [`RETRY_DELAY`].
+const STARTUP_ATTEMPTS: u32 = 5;
+const DAILY_ATTEMPTS: u32 = 12;
+const RETRY_DELAY: Duration = Duration::from_secs(10);
+
+/// Create missing audit partitions, retrying up to `attempts` times.
+async fn ensure_audit_partitions(
+    db: &flight_academy_db::Db,
+    attempts: u32,
+) -> flight_academy_db::Result<i32> {
+    let mut attempt = 1;
+    loop {
+        match db.ensure_audit_partitions(PARTITION_MONTHS_AHEAD).await {
+            Ok(created) => return Ok(created),
+            Err(err) if attempt < attempts => {
+                tracing::warn!(%err, attempt, "could not ensure audit partitions; retrying");
+                tokio::time::sleep(RETRY_DELAY).await;
+                attempt += 1;
+            }
+            Err(err) => return Err(err),
+        }
+    }
+}
+
+/// Re-run partition creation once a day for the life of the process. A
+/// run that fails after its retries is logged as an error and tried again
+/// the next day; readiness (`/readyz`) turns red well before the
+/// partitions run out.
+async fn keep_audit_partitions(db: flight_academy_db::Db) {
+    let mut daily = tokio::time::interval(Duration::from_secs(24 * 60 * 60));
+    daily.tick().await; // The first tick is immediate; startup already ran it.
+    loop {
+        daily.tick().await;
+        match ensure_audit_partitions(&db, DAILY_ATTEMPTS).await {
+            Ok(created) => tracing::info!(created, "audit partitions ensured"),
+            Err(err) => tracing::error!(%err, "could not ensure audit partitions"),
+        }
+    }
 }
 
 /// Resolves on SIGTERM (what Kubernetes sends) or Ctrl-C.

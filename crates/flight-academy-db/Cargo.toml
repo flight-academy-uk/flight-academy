@@ -26,5 +26,6 @@ zeroize = { workspace = true }
 test-util = []
 
 [dev-dependencies]
+time = { workspace = true, features = ["macros"] }
 flight-academy-test-support = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }

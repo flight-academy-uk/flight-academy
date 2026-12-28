@@ -333,6 +333,34 @@
           }
         }
       }
+    },
+    "/readyz": {
+      "get": {
+        "summary": "Readiness probe, for the orchestrator inside the cluster; not routed\nat the edge. `200` when the audit partitions cover at least\n[`flight_academy_db::MIN_PARTITION_HEADROOM`] ahead without a gap, so\naudited writes will not fail for want of a partition; `503` otherwise,\nincluding when the database cannot be read. The `503` body is the\nstandard problem document and does not say why.",
+        "operationId": "readyz",
+        "responses": {
+          "200": {
+            "description": "Ready for traffic",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Not ready",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {

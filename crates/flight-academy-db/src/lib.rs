@@ -10,6 +10,8 @@
 pub mod audit;
 mod dek_wrappings;
 mod error;
+mod partitions;
+pub use partitions::{MIN_PARTITION_HEADROOM, PartitionCoverage};
 mod tenants;
 
 pub use audit::{AuditEvent, Chain};
