@@ -486,7 +486,7 @@ decide.
 | Invariant | Source |
 | --- | --- |
 | `audit_events`: no INSERT grant for `app_api`, which appends only through `audit_lock_tip` and `audit_append`; hash-chained with chains partitioned **per-tenant + per-user + platform** | ADR-004 §D + ADR-009 §C |
-| `tenants`: row-level security for `app_api`, which reads and updates only the row of its transaction's tenant context (`app.current_tenant`) | ADR-003 §C |
+| `tenants`: row-level security for `app_api`, which reads and updates only the row of its transaction's tenant context (`app.current_tenant`). A slug is looked up inside the viewer's own context, which comes from the authenticated subject, so no lookup has to run before a tenant context exists | ADR-003 §C |
 | `audit_events` rows reference actors/resources by opaque UUID — **never PII** in metadata | ADR-004 §D |
 | `audit_events` declarative range-partitioned monthly on `occurred_at` | ADR-009 §E |
 | `events_outbox` declarative range-partitioned monthly on `created_at` | ADR-009 §E |

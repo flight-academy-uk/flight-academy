@@ -37,15 +37,7 @@ impl Db {
         slug: &str,
         viewer: Option<TenantId>,
     ) -> Result<Option<Tenant>> {
-        let mut tx = self.pool.begin().await?;
-        sqlx::query!(
-            "SELECT set_config('app.current_tenant', $1, true) AS tenant",
-            viewer
-                .map(|id| id.as_uuid().to_string())
-                .unwrap_or_default()
-        )
-        .fetch_one(&mut *tx)
-        .await?;
+        let mut tx = self.begin_tenant_context(viewer).await?;
         let tenant = sqlx::query_as!(
             Tenant,
             r#"SELECT id AS "id: TenantId", slug, name, tenant_type, settings

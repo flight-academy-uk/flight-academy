@@ -294,16 +294,28 @@ impl Db {
     /// so it resets at commit or rollback and cannot leak to the next user
     /// of the pooled connection. Row-level security applies because the
     /// pool's role is `app_api` (see [`Db::verify_runtime_role`]); the
-    /// setting is what the `audit_events_context_read` policy reads.
+    /// setting is what the `audit_events_context_read`, `tenants_context_read`
+    /// and `tenants_context_update` policies read.
     pub async fn begin_tenant(&self, tenant_id: TenantId) -> Result<TenantTx> {
+        Ok(TenantTx {
+            tx: self.begin_tenant_context(Some(tenant_id)).await?,
+        })
+    }
+
+    /// Begin a transaction with `app.current_tenant` set to `tenant`, or
+    /// left empty for `None`, which the policies match against nothing.
+    /// The one place that writes the setting for tenant-scoped reads.
+    pub(crate) async fn begin_tenant_context(&self, tenant: Option<TenantId>) -> Result<Tx> {
         let mut tx = self.pool.begin().await?;
         sqlx::query!(
             "SELECT set_config('app.current_tenant', $1, true) AS tenant",
-            tenant_id.as_uuid().to_string()
+            tenant
+                .map(|id| id.as_uuid().to_string())
+                .unwrap_or_default()
         )
         .fetch_one(&mut *tx)
         .await?;
-        Ok(TenantTx { tx })
+        Ok(tx)
     }
 }
 
