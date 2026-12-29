@@ -179,3 +179,40 @@ async fn app_api_may_update_only_the_tenant_columns_it_changes() {
         ["deleted_at", "deletion_reason", "name", "settings"]
     );
 }
+
+/// Row-level security is on for `tenants`, not forced (the owner's data
+/// migrations see every row), with one read and one update policy for
+/// `app_api`.
+#[tokio::test]
+async fn tenants_has_row_level_security_for_app_api() {
+    let db = fresh_db().await;
+    let (enabled, forced): (bool, bool) = sqlx::query_as(
+        "SELECT relrowsecurity, relforcerowsecurity FROM pg_class WHERE oid = 'tenants'::regclass",
+    )
+    .fetch_one(db.pool())
+    .await
+    .unwrap();
+    assert!(enabled && !forced);
+    let policies: Vec<(String, String, Vec<String>)> = sqlx::query_as(
+        "SELECT policyname::text, cmd, roles::text[] FROM pg_policies
+          WHERE tablename = 'tenants' ORDER BY policyname",
+    )
+    .fetch_all(db.pool())
+    .await
+    .unwrap();
+    assert_eq!(
+        policies,
+        [
+            (
+                "tenants_context_read".to_owned(),
+                "SELECT".to_owned(),
+                vec!["app_api".to_owned()]
+            ),
+            (
+                "tenants_context_update".to_owned(),
+                "UPDATE".to_owned(),
+                vec!["app_api".to_owned()]
+            ),
+        ]
+    );
+}

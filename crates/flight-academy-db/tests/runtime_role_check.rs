@@ -204,3 +204,17 @@ async fn a_role_without_grants_is_refused_for_each_missing_privilege() {
         ]
     );
 }
+
+#[tokio::test]
+async fn app_api_is_refused_when_tenants_rls_is_off() {
+    let db = fresh_test_db().await;
+    sqlx::query("ALTER TABLE tenants DISABLE ROW LEVEL SECURITY")
+        .execute(db.admin.pool())
+        .await
+        .unwrap();
+    let mut conn = db.api.pool().acquire().await.unwrap();
+    assert_eq!(
+        problems(&mut conn).await,
+        vec!["tenants is not protected by row-level security"]
+    );
+}

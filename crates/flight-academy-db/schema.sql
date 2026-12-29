@@ -1747,6 +1747,26 @@ CREATE POLICY audit_events_writer_insert ON public.audit_events FOR INSERT TO au
 
 
 --
+-- Name: tenants; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.tenants ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: tenants tenants_context_read; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY tenants_context_read ON public.tenants FOR SELECT TO app_api USING ((id = (NULLIF(current_setting('app.current_tenant'::text, true), ''::text))::uuid));
+
+
+--
+-- Name: tenants tenants_context_update; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY tenants_context_update ON public.tenants FOR UPDATE TO app_api USING ((id = (NULLIF(current_setting('app.current_tenant'::text, true), ''::text))::uuid)) WITH CHECK ((id = (NULLIF(current_setting('app.current_tenant'::text, true), ''::text))::uuid));
+
+
+--
 -- PostgreSQL database dump complete
 --
 
