@@ -20,7 +20,9 @@ use crate::{Error, Result};
 ///   any of its partitions (table-wide or on any column), or any
 ///   privilege on `audit_chain_heads`;
 /// - it cannot execute `audit_lock_tip` and `audit_append`, read
-///   `audit_events`, or read and update `tenants`.
+///   `audit_events`, or read and update `tenants`;
+/// - row-level security on `tenants` is turned off, so the role would
+///   see every tenant's row.
 ///
 /// Call it once at startup, on a connection from the pool the API uses,
 /// after migrations have run.
@@ -63,7 +65,10 @@ pub async fn verify_runtime_role(conn: &mut sqlx::PgConnection) -> Result<()> {
               AND has_column_privilege(current_user, 'public.tenants', 'settings', 'UPDATE')
               AND has_column_privilege(current_user, 'public.tenants', 'deleted_at', 'UPDATE')
               AND has_column_privilege(current_user, 'public.tenants', 'deletion_reason', 'UPDATE'))
-                 AS "can_update_tenants!""#
+                 AS "can_update_tenants!",
+             COALESCE((SELECT relrowsecurity FROM pg_class
+                        WHERE oid = 'public.tenants'::regclass), false)
+                 AS "tenants_rls!""#
     )
     .fetch_one(&mut *conn)
     .await?;
@@ -85,6 +90,10 @@ pub async fn verify_runtime_role(conn: &mut sqlx::PgConnection) -> Result<()> {
         ),
         (!row.can_read_audit, "cannot read audit_events"),
         (!row.can_update_tenants, "cannot read and update tenants"),
+        (
+            !row.tenants_rls,
+            "tenants is not protected by row-level security",
+        ),
     ]
     .into_iter()
     .filter_map(|(failed, problem)| failed.then_some(problem))

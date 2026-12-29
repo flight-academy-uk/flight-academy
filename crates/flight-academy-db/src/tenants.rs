@@ -29,11 +29,15 @@ impl Db {
     /// query rather than a check on the loaded row, so the two cases run
     /// the same statement and cannot be told apart (ADR-033). A viewer
     /// with no tenant context sees nothing.
+    ///
+    /// The query runs with `viewer` as the transaction's tenant context,
+    /// so row-level security on `tenants` applies the same rule.
     pub async fn visible_tenant_by_slug(
         &self,
         slug: &str,
         viewer: Option<TenantId>,
     ) -> Result<Option<Tenant>> {
+        let mut tx = self.begin_tenant_context(viewer).await?;
         let tenant = sqlx::query_as!(
             Tenant,
             r#"SELECT id AS "id: TenantId", slug, name, tenant_type, settings
@@ -44,8 +48,9 @@ impl Db {
             slug,
             viewer.map(|id| id.as_uuid())
         )
-        .fetch_optional(&self.pool)
+        .fetch_optional(&mut *tx)
         .await?;
+        tx.commit().await?;
         Ok(tenant)
     }
 
