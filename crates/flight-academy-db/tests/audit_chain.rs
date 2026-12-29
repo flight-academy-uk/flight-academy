@@ -5,7 +5,7 @@
 use flight_academy_core::{TenantId, UserId};
 use flight_academy_db::audit::{HashInput, payload_hash};
 use flight_academy_db::{AuditContext, Chain};
-use flight_academy_test_support::{fresh_db, seed_tenant};
+use flight_academy_test_support::{TestDb, fresh_db, fresh_test_db, seed_tenant};
 use sqlx::Row;
 use sqlx::postgres::PgRow;
 use time::OffsetDateTime;
@@ -370,12 +370,12 @@ fn serde_jcs_canonical_bytes_stable() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn concurrent_writes_on_one_chain_succeed_and_stay_linear() {
     const WRITERS: usize = 16;
-    let db = fresh_db().await;
+    let TestDb { api, admin: db } = fresh_test_db().await;
     let tenant = seed_tenant(&db, "chain-concurrent", "Chain Concurrent", "ato").await;
 
     let writes: Vec<_> = (0..WRITERS)
         .map(|i| {
-            let db = db.clone();
+            let db = api.clone();
             let tenant_id = tenant.id;
             tokio::spawn(async move {
                 db.write_audit_event(

@@ -10,7 +10,7 @@ use axum::{
     http::{Request, StatusCode},
 };
 use flight_academy_db::Db;
-use flight_academy_test_support::fresh_db;
+use flight_academy_test_support::{fresh_db, fresh_test_db};
 use http_body_util::BodyExt;
 use tower::ServiceExt;
 
@@ -77,25 +77,25 @@ async fn reattach_this_month(db: &Db) {
 
 #[tokio::test]
 async fn ready_once_partitions_are_ensured() {
-    let db = fresh_db().await;
-    db.ensure_audit_partitions(3).await.unwrap();
-    let (status, body) = readyz(&db).await;
+    let db = fresh_test_db().await;
+    db.admin.ensure_audit_partitions(3).await.unwrap();
+    let (status, body) = readyz(&db.api).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(&body[..], br#"{"status":"ready"}"#);
 }
 
 #[tokio::test]
 async fn a_missing_current_month_is_not_ready_until_it_returns() {
-    let db = fresh_db().await;
-    db.ensure_audit_partitions(3).await.unwrap();
+    let db = fresh_test_db().await;
+    db.admin.ensure_audit_partitions(3).await.unwrap();
 
-    detach_this_month(&db).await;
-    let (status, body) = readyz(&db).await;
+    detach_this_month(&db.admin).await;
+    let (status, body) = readyz(&db.api).await;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
     assert_says_only_unavailable(&body);
 
-    reattach_this_month(&db).await;
-    assert_eq!(readyz(&db).await.0, StatusCode::OK);
+    reattach_this_month(&db.admin).await;
+    assert_eq!(readyz(&db.api).await.0, StatusCode::OK);
 }
 
 #[tokio::test]

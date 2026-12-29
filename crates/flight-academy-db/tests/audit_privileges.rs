@@ -151,3 +151,31 @@ async fn both_audit_tables_force_rls_with_exactly_the_expected_policies() {
     .map(|(t, p, c, r)| (t.to_owned(), p.to_owned(), c.to_owned(), vec![r.to_owned()]));
     assert_eq!(policies, expected);
 }
+
+/// The API changes a tenant's name, settings and deletion columns, and
+/// nothing else on the row; the id, slug, type and timestamps are not its
+/// to change (`updated_at` is set by a trigger, which needs no grant).
+#[tokio::test]
+async fn app_api_may_update_only_the_tenant_columns_it_changes() {
+    let db = fresh_db().await;
+    let table_update: bool =
+        sqlx::query_scalar("SELECT has_table_privilege('app_api', 'tenants', 'UPDATE')")
+            .fetch_one(db.pool())
+            .await
+            .unwrap();
+    assert!(!table_update, "no table-wide UPDATE");
+
+    let updatable: Vec<String> = sqlx::query_scalar(
+        "SELECT attname::text FROM pg_attribute
+          WHERE attrelid = 'tenants'::regclass AND attnum > 0 AND NOT attisdropped
+            AND has_column_privilege('app_api', 'tenants', attname, 'UPDATE')
+          ORDER BY attname",
+    )
+    .fetch_all(db.pool())
+    .await
+    .unwrap();
+    assert_eq!(
+        updatable,
+        ["deleted_at", "deletion_reason", "name", "settings"]
+    );
+}

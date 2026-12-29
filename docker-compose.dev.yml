@@ -8,7 +8,11 @@
 # minimum: the application uses 18-only SQL (`RETURNING old.*`) and refuses
 # to start on an older server.
 #
-# DATABASE_URL: postgres://postgres@127.0.0.1:5432/flight_academy_dev
+# migrate: DATABASE_URL=postgres://postgres@127.0.0.1:5432/flight_academy_dev
+# serve:   DATABASE_URL=postgres://app_api@127.0.0.1:5432/flight_academy_dev
+# app_api is given a login by scripts/dev-postgres-init on first start; on a
+# data volume created before that, run once:
+#   psql postgres://postgres@127.0.0.1:5432/flight_academy_dev -c 'ALTER ROLE app_api LOGIN'
 
 services:
   postgres:
@@ -29,6 +33,7 @@ services:
     # across major versions without mount-point boundary issues.
     volumes:
       - flight-academy-pg:/var/lib/postgresql
+      - ./scripts/dev-postgres-init:/docker-entrypoint-initdb.d:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U postgres -d flight_academy_dev"]
       interval: 2s

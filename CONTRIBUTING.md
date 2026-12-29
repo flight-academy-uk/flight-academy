@@ -133,14 +133,17 @@ The same commands work with Podman: set `DOCKER_HOST` to the Podman socket for t
 
 `serve` needs a database and a key file for the keyed hashes written to audit rows: at least 32 random bytes, readable only by you, kept outside the repository and stable across restarts. `serve` warns if group or others can read or write it.
 
+`migrate` connects as an administrative role (`postgres` locally). `serve` connects as `app_api`, an ordinary role that row-level security applies to, and refuses to start as a superuser, as a role that bypasses row-level security, or as one that could write audit rows directly. The dev stack gives `app_api` a login when it first creates its data volume; on a volume created before that, run `psql postgres://postgres@127.0.0.1:5432/flight_academy_dev -c 'ALTER ROLE app_api LOGIN'` once.
+
 ```bash
 docker compose -f docker-compose.dev.yml up -d
-export DATABASE_URL=postgres://postgres@127.0.0.1:5432/flight_academy_dev
 head -c 32 /dev/urandom > "${XDG_CONFIG_HOME:-$HOME/.config}/flight-academy-audit.key"
 chmod 600 "${XDG_CONFIG_HOME:-$HOME/.config}/flight-academy-audit.key"
 export FA_AUDIT_KEY_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/flight-academy-audit.key"
-cargo run --bin flight-academy -- migrate
-cargo run --bin flight-academy -- serve
+DATABASE_URL=postgres://postgres@127.0.0.1:5432/flight_academy_dev \
+  cargo run --bin flight-academy -- migrate
+DATABASE_URL=postgres://app_api@127.0.0.1:5432/flight_academy_dev \
+  cargo run --bin flight-academy -- serve
 ```
 
 ### Changing a database query

@@ -26,17 +26,13 @@ pub enum Error {
         found: i32,
         minimum: i32,
     },
-    /// The pool's session role does not meet the audit chain writer's
-    /// invariant (see `audit::verify_pool_role`). Each field names one
-    /// capability the writer needs. Every deficit would surface as an
-    /// error at the first audited write; pre-flighting them at startup
-    /// turns first-traffic failures into refuse-to-start.
+    /// The API pool's session role does not meet the runtime invariant
+    /// (see `runtime_role::verify_runtime_role`). `problems` names each
+    /// failed condition, so the startup log line says what to fix.
     #[from(skip)]
-    AuditPoolRoleUnfit {
+    RuntimeRoleUnfit {
         role: String,
-        can_append: bool,
-        can_select: bool,
-        bypasses_rls: bool,
+        problems: Vec<&'static str>,
     },
 }
 

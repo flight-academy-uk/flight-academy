@@ -17,10 +17,13 @@
 //!   against separate engines.
 //! - **Fresh database per test**, created inside the shared container with
 //!   a UUID-suffixed name. Migrations applied automatically.
+//! - **Two connections to each database** when a test needs them
+//!   ([`fresh_test_db`]): one as `app_api`, the role the API runs as, for
+//!   the code under test, and one as the superuser for seeding and
+//!   assertions.
 //! - The pattern sidesteps `sqlx::test`'s implicit transaction-rollback,
-//!   which would interact poorly with the transaction-local role switch
-//!   (`set_config('role', 'app_api', true)`) inside `Db::begin_tenant`: the
-//!   outer rollback would undo the role change the transaction depends on.
+//!   which would wrap the transactions under test (and their
+//!   transaction-local settings) in one the test cannot see.
 #![allow(clippy::disallowed_methods)] // Test code: runtime SQL for per-test databases, seeding and catalogue checks.
 
 use std::collections::{BTreeSet, HashMap};
@@ -178,6 +181,47 @@ pub async fn fresh_db() -> Db {
 /// Hold the guard while migrating; drop it once migrations are done.
 /// For tests that need a database in a state other than fully migrated.
 pub async fn empty_db() -> (Db, tokio::sync::MutexGuard<'static, ()>) {
+    let (db, guard, _) = create_database().await;
+    (db, guard)
+}
+
+/// A migrated test database, connected twice.
+pub struct TestDb {
+    /// Connected as `app_api`, the role the API runs as: row-level
+    /// security applies, and audit rows go only through the audit
+    /// functions. Hand this one to the code under test.
+    pub api: Db,
+    /// Connected as the superuser, for seeding and for assertions that
+    /// must see every row.
+    pub admin: Db,
+}
+
+/// Like [`fresh_db`], but also connects as `app_api`. The role is
+/// cluster-wide; it is given a login and a password here, under
+/// `MIGRATE_LOCK`, once its migration has created it.
+pub async fn fresh_test_db() -> TestDb {
+    let (admin, guard, db_name) = create_database().await;
+    admin.migrate().await.expect("run migrations");
+    sqlx::query("ALTER ROLE app_api LOGIN PASSWORD 'app_api'")
+        .execute(admin.pool())
+        .await
+        .expect("let app_api log in");
+    drop(guard);
+    let port = container().await.get_host_port_ipv4(5432).await.unwrap();
+    let api = PgPool::connect(&format!(
+        "postgres://app_api:app_api@127.0.0.1:{port}/{db_name}"
+    ))
+    .await
+    .expect("connect as app_api");
+    TestDb {
+        api: Db::from_pool(api),
+        admin,
+    }
+}
+
+/// Create a database with a uuid-derived name, connected as the
+/// superuser, with `MIGRATE_LOCK` held.
+async fn create_database() -> (Db, tokio::sync::MutexGuard<'static, ()>, String) {
     let guard = MIGRATE_LOCK.lock().await;
     let admin = admin_dsn().await;
     let admin_pool = PgPool::connect(&admin).await.expect("connect to admin DB");
@@ -203,7 +247,7 @@ pub async fn empty_db() -> (Db, tokio::sync::MutexGuard<'static, ()>) {
     let pool = PgPool::connect(&test_dsn)
         .await
         .expect("connect to test DB");
-    (Db::from_pool(pool), guard)
+    (Db::from_pool(pool), guard, db_name)
 }
 
 /// Seed a tenant row and return the resulting Tenant. Uses the connecting

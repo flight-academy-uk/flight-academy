@@ -332,7 +332,8 @@ rows reference shredded subjects by dangling UUID (ADR-004 §D).
   `resource.reference-erased` event. See
   [ADR-012](../architecture/ADR-012-cross-tenant-dek-erasure.md).
 - **Audit** — append-only `audit_events`, RLS-scoped, hash-chained
-  (per-tenant + per-user + platform), INSERT-only `app_api`, monthly
+  (per-tenant + per-user + platform), appended only through two
+  database functions, monthly
   partitioned, hot → Parquet cold (ADR-004 §D + ADR-009). Scope:
   sensitive Permits + every Deny + every elevated action (ADR-009 §B).
   Outbox / auth-event / webhook-delivery retention sized in ADR-009 §D.
@@ -484,7 +485,7 @@ decide.
 
 | Invariant | Source |
 | --- | --- |
-| `audit_events`: INSERT-only grant for `app_api`; hash-chained with chains partitioned **per-tenant + per-user + platform** | ADR-004 §D + ADR-009 §C |
+| `audit_events`: no INSERT grant for `app_api`, which appends only through `audit_lock_tip` and `audit_append`; hash-chained with chains partitioned **per-tenant + per-user + platform** | ADR-004 §D + ADR-009 §C |
 | `audit_events` rows reference actors/resources by opaque UUID — **never PII** in metadata | ADR-004 §D |
 | `audit_events` declarative range-partitioned monthly on `occurred_at` | ADR-009 §E |
 | `events_outbox` declarative range-partitioned monthly on `created_at` | ADR-009 §E |
@@ -529,7 +530,7 @@ decide.
 | Role | Privileges | Used by |
 | --- | --- | --- |
 | `app_migrator` | DDL + DML on application schema | Migration Job only |
-| `app_api` | DML; **SELECT** on `audit_events` within its transaction's tenant or user context; appends audit rows only by EXECUTE on `audit_lock_tip` and `audit_append`; no DDL | Running API pods (`apps/api`) |
+| `app_api` | LOGIN, `NOSUPERUSER NOBYPASSRLS`. DML on application tables (on `tenants`, UPDATE of `name`, `settings`, `deleted_at` and `deletion_reason` only); **SELECT** on `audit_events` within its transaction's tenant or user context; appends audit rows only by EXECUTE on `audit_lock_tip` and `audit_append`; no DDL, and no membership in `app_migrator` or `audit_writer`. `serve` checks this at startup and refuses to run otherwise | Running API pods (`apps/api`) |
 | `audit_writer` | NOLOGIN. INSERT on `audit_events`; SELECT, INSERT, UPDATE on `audit_chain_heads`; owns `audit_lock_tip` and `audit_append` | Nobody logs in as it; the two functions run with its rights |
 | `app_platform` | DML scoped to platform-plane operations; INSERT, SELECT on `audit_events` (writes to platform chain only); sets `app.actor_class = 'platform'` session GUC; **hosted-only**, not granted on self-host | Staff binary (`apps/admin`, ADR-010 §I) |
 | `app_read_only` | SELECT on application schema | Read replicas, analytics jobs |
